@@ -26,7 +26,10 @@
   } else {
     const sock = window.io();
     tx = { on: (e, f) => sock.on(e, f), emit: (e, d) => sock.emit(e, d) };
-    sock.on('connect', () => { if (name) { hello = true; tx.emit('hello', { clientId, name }); } });
+    sock.on('connect', () => {
+      if (name) { hello = true; tx.emit('hello', { clientId, name }); }
+      if (V.on) setTimeout(() => { closePeers(); tx.emit('voice-join'); }, 700);
+    });
     sock.on('disconnect', () => toast('Connexion perdue, reconnexion…'));
     try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* pas de service worker */ }
   }
@@ -39,6 +42,8 @@
   });
   tx.on('state', s => {
     if (s && (!st || st.id !== s.id)) { selSuit = null; chosen = null; }
+    try { soundFor(st, s); } catch (e) { /* son indisponible */ }
+    if (!s && V.on) voiceLeave(true);
     st = s;
     if (s) {
       tEnd = performance.now() + s.remaining; tTotal = Math.max(1, s.remaining);
@@ -48,6 +53,7 @@
     render();
   });
   tx.on('toast', m => toast(m));
+  tx.on('chat', m => addChat(m));
 
   let toastT;
   function toast(m) {
@@ -63,6 +69,16 @@
   const canInstall = () => !window.PIQUE_LOCAL && !standalone && (installEvt || isIOS);
   const installBtn = () => canInstall() ? '<button class="ghost" id="install">Installer l\'appli</button>' : '';
 
+
+  const IC = {
+    chat: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 4V16h0A1.5 1.5 0 0 1 4 14.5z"/>',
+    mic: '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
+    micoff: '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7M4 4l16 16"/>',
+    phone: '<path d="M4 15.5c4.4-3.3 11.6-3.3 16 0l-1.6 2.6-3.3-1v-2.4a12 12 0 0 0-6.2 0v2.4l-3.3 1z"/>',
+    sound: '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+    mute: '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>'
+  };
+  const ic = (k, sz) => `<svg viewBox="0 0 24 24" width="${sz || 19}" height="${sz || 19}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]}</svg>`;
 
   const initial = n => esc(String(n || '?').trim().charAt(0).toUpperCase());
   const link = id => location.origin + location.pathname + '#table-' + (id + 1);
@@ -150,6 +166,7 @@
     const at = r => (me + r) % 4;
     const nm = j => s.seats[j] ? esc(s.seats[j].name) : '?';
     const inPlay = ['bidding', 'playing'].includes(s.phase);
+    const vmic = j => s.voice && s.voice[j] ? `<span class="vmic" data-vseat="${j}">${ic('mic', 12)}</span>` : '';
     const bidOf = j => s.finalBids ? s.finalBids[j] : s.bids[j];
     const line = j => {
       const b = bidOf(j);
@@ -169,7 +186,7 @@
       const turn = inPlay && s.turn === j;
       return `<div class="opp ${pos} ${turn ? 'turn' : ''} ${s.trickWinner === j ? 'win' : ''}">
         <div class="lab">${seatLab(j)}${j === s.dealer && s.phase !== 'waiting' ? ' · donne' : ''}</div>
-        <div><b>${nm(j)}</b></div><span class="sc">${s.scores[j]}</span>
+        <div class="nmrow"><b>${nm(j)}</b>${vmic(j)}</div><span class="sc">${s.scores[j]}</span>
         <small>${line(j) || '&nbsp;'}</small>
         ${turn && !p.bot ? '<div class="tbar"><i></i></div>' : ''}</div>`;
     };
@@ -179,6 +196,9 @@
     else if (s.phase === 'bidding') {
       const sum = s.bids.reduce((a, b) => a + (b || 0), 0);
       mid = `<div class="center"><div class="msg"><div class="eyebrow">Tour d'annonces</div><h3>Annonces</h3><p>${s.turn === me ? 'À toi d\'annoncer' : nm(s.turn) + ' annonce…'}</p><p>Total annoncé : ${sum} sur 13</p></div></div>`;
+    } else if (s.phase === 'confirm') {
+      const sum = s.bids.reduce((a, b) => a + b, 0);
+      mid = `<div class="center"><div class="msg"><div class="eyebrow">Annonces faites · ${sum} sur 13</div><h3>La partie va bientôt démarrer</h3><p class="cd"><b id="cd">5</b> s</p><p>Annonces modifiables jusqu'à la première carte.</p></div></div>`;
     } else if (s.phase === 'surmontage') {
       const sum = s.bids.reduce((a, b) => a + b, 0);
       mid = `<div class="center"><div class="surm"><div class="eyebrow">L'arbitre ajuste</div><b>Surmontage</b><span>${13 - sum} plis en l'air : tout le monde +${s.surmK}</span></div></div>`;
@@ -193,7 +213,11 @@
     const acts = [];
     if (s.phase === 'bidding' && s.turn === me) {
       acts.push(`<div class="bidgrid"><span class="lab">Ton annonce · combien de plis ?</span>${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(v => `<button data-bid="${v}">${v}</button>`).join('')}</div>`);
-    } else if (myPlay()) {
+    } else if (s.canRebid) {
+      const cur = s.bids[me];
+      acts.push(`<div class="bidgrid rebid"><span class="lab">Modifier mon annonce · actuelle ${cur}</span>${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(v => `<button data-rebid="${v}" class="${v === cur ? 'on' : ''}">${v}</button>`).join('')}</div>`);
+    }
+    if (myPlay()) {
       acts.push(chosen ? `<button class="main" id="play">Jouer ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> ${f ? 'Tu dois fournir à ' + E.SUIT_NAMES[f] + '.' : 'Touche une carte pour la choisir.'}</span>`);
     }
 
@@ -201,7 +225,7 @@
     s.hand.forEach(c => counts[c[0]]++);
     const tabs = s.hand.length ? `<div class="tabs">${['S', 'H', 'C', 'D'].map(x => `<button class="${x === 'H' || x === 'D' ? 'r' : ''} ${selSuit === x ? 'on' : ''}" data-suit="${x}" aria-label="${E.SUIT_NAMES[x]}" ${!counts[x] || (f && f !== x) ? 'disabled' : ''}>${C.icon(x)}<span>${counts[x]}</span></button>`).join('')}</div>` : '';
 
-    const mine = me >= 0 && s.seats[me] ? `<div class="mine ${inPlay && s.turn === me ? 'turn' : ''}"><div><div class="lab">Toi${me === s.host ? ' · hôte' : ''}${me === s.dealer ? ' · donne' : ''}</div><b>${nm(me)}</b><small>${line(me) || '&nbsp;'}</small></div><span class="sc">${s.scores[me]}</span></div>` : '';
+    const mine = me >= 0 && s.seats[me] ? `<div class="mine ${inPlay && s.turn === me ? 'turn' : ''}"><div><div class="lab">Toi${me === s.host ? ' · hôte' : ''}${me === s.dealer ? ' · donne' : ''}</div><b>${nm(me)}</b>${vmic(me)}<small>${line(me) || '&nbsp;'}</small></div><span class="sc">${s.scores[me]}</span></div>` : '';
 
     app.innerHTML = `<div class="game">
       <header class="topbar bar"><button class="ghost" id="back">${backArmed ? 'Quitter ? Un bot jouera' : 'Salon'}</button>
@@ -209,7 +233,7 @@
         <button class="ghost" id="sheet">Scores</button></header>
       <section class="board">${[1, 2, 3].map(r => opp(at(r))).join('')}${mid}${s.phase !== 'waiting' ? `<div class="log">${esc(logTxt)}</div>` : ''}</section>
       <section class="dock">
-        ${s.phase !== 'waiting' ? `<div class="me">${mine}${s.canBole && s.phase !== 'bole' ? '<button class="bole" id="bole">Déclarer bolé</button>' : ''}</div>` : ''}
+        <div class="me">${s.phase !== 'waiting' ? mine : ''}${s.canBole && s.phase !== 'bole' ? '<button class="bole" id="bole">Déclarer bolé</button>' : ''}${toolsHTML()}</div>
         ${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}
         ${tabs}<div id="handslot"></div>
       </section>
@@ -217,6 +241,9 @@
     </div>`;
     const slot = document.getElementById('handslot');
     slot.replaceWith(handEl);
+    const board = app.querySelector('.board');
+    if (board) board.appendChild(chatEl);
+    markSpeaking();
     handEl.style.display = s.hand.length ? '' : 'none';
     syncHand();
   }
@@ -364,8 +391,246 @@
   setInterval(() => {
     const now = performance.now();
     document.querySelectorAll('.tbar i:not(.bb)').forEach(i => { i.style.width = Math.max(0, (tEnd - now) / tTotal * 100) + '%'; });
+    const cd = document.getElementById('cd');
+    if (cd) cd.textContent = Math.max(0, Math.ceil((tEnd - now) / 1000));
     document.querySelectorAll('.tbar i.bb').forEach(i => { i.style.width = Math.max(0, (bEnd - now) / 20000 * 100) + '%'; });
   }, 200);
+
+
+  /* ---------- outils : chat, vocal, musique, sons ---------- */
+  function toolsHTML() {
+    return `<div class="tools">
+      <button class="ic" id="t-chat" aria-label="Écrire un message" title="Écrire">${ic('chat')}</button>
+      <button class="ic ${V.on ? 'on' : ''}" id="t-voice" aria-label="${V.on ? 'Quitter le vocal' : 'Rejoindre le vocal'}" title="${V.on ? 'Quitter le vocal' : 'Rejoindre le vocal'}">${ic(V.on ? 'phone' : 'mic')}</button>
+      ${V.on ? `<button class="ic ${V.muted ? 'off' : ''}" id="t-mute" aria-label="${V.muted ? 'Réactiver mon micro' : 'Couper mon micro'}" title="${V.muted ? 'Réactiver mon micro' : 'Couper mon micro'}"><span class="vme" data-vseat="me">${ic(V.muted ? 'micoff' : 'mic')}</span></button>` : ''}
+      <button class="ic ${A.sfx ? '' : 'off'}" id="t-sound" aria-label="${A.sfx ? 'Couper les bruitages' : 'Remettre les bruitages'}" title="Bruitages">${ic(A.sfx ? 'sound' : 'mute')}</button>
+    </div>`;
+  }
+
+  /* chat écrit, façon live */
+  const chatEl = document.createElement('div');
+  chatEl.className = 'feed'; chatEl.setAttribute('aria-live', 'polite');
+  const chatForm = document.createElement('form');
+  chatForm.className = 'chatbar';
+  chatForm.innerHTML = '<input id="chatin" type="text" maxlength="140" autocomplete="off" enterkeyhint="send" placeholder="Écris un message à la table…" aria-label="Message"><button class="main" type="submit">Envoyer</button><button type="button" class="ghost" id="chatx" aria-label="Fermer">✕</button>';
+  document.body.appendChild(chatForm);
+  const seenChat = new Set();
+  function addChat(m) {
+    if (!m || seenChat.has(m.id)) return;
+    seenChat.add(m.id);
+    const row = document.createElement('div');
+    row.className = 'msgl new';
+    const b = document.createElement('b'); b.textContent = m.name;
+    const t = document.createElement('span'); t.textContent = ' ' + m.text;
+    row.append(b, t);
+    chatEl.appendChild(row);
+    while (chatEl.children.length > 5) chatEl.firstElementChild.remove();
+    requestAnimationFrame(() => requestAnimationFrame(() => row.classList.remove('new')));
+    setTimeout(() => row.classList.add('old'), 7000);
+    setTimeout(() => row.remove(), 8200);
+    if (st && m.seat !== st.mySeat) sfx('pop');
+  }
+  function openChat() {
+    chatForm.classList.add('on');
+    const i = chatForm.querySelector('input');
+    setTimeout(() => i.focus(), 30);
+  }
+  chatForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const i = chatForm.querySelector('input');
+    const v = i.value.trim();
+    if (!v) return;
+    tx.emit('chat', { text: v.slice(0, 140) });
+    i.value = '';
+  });
+  chatForm.addEventListener('click', e => { if (e.target.id === 'chatx') chatForm.classList.remove('on'); });
+  chatForm.addEventListener('keydown', e => { if (e.key === 'Escape') chatForm.classList.remove('on'); });
+
+  /* chat vocal pair à pair */
+  const V = { on: false, muted: false, stream: null, peers: new Map(), live: new Set(), meters: new Map() };
+  async function voiceJoin() {
+    if (window.PIQUE_LOCAL) return toast('Le vocal marche seulement dans le jeu en ligne, pas dans la démo.');
+    if (!st || st.mySeat < 0) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) return toast('Ce navigateur ne permet pas le vocal.');
+    try {
+      V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) {
+      return toast('Micro refusé. Autorise le micro pour ce site dans les réglages du navigateur, puis réessaie.');
+    }
+    V.on = true; V.muted = false;
+    meter('me', V.stream);
+    tx.emit('voice-join');
+    toast('Tu es dans le vocal.');
+    render();
+  }
+  function closePeers() {
+    V.peers.forEach((p, seat) => dropPeer(seat));
+  }
+  function voiceLeave(silent) {
+    tx.emit('voice-leave');
+    closePeers();
+    if (V.stream) V.stream.getTracks().forEach(t => t.stop());
+    V.stream = null; V.on = false; V.muted = false;
+    V.meters.clear(); V.live.clear();
+    if (!silent) { toast('Tu as quitté le vocal.'); render(); }
+  }
+  function voiceMute() {
+    if (!V.stream) return;
+    V.muted = !V.muted;
+    V.stream.getAudioTracks().forEach(t => { t.enabled = !V.muted; });
+    render();
+  }
+  function dropPeer(seat) {
+    const p = V.peers.get(seat);
+    if (!p) return;
+    try { p.pc.close(); } catch (e) { /* déjà fermé */ }
+    if (p.audio) { p.audio.srcObject = null; p.audio.remove(); }
+    V.peers.delete(seat); V.meters.delete(seat); V.live.delete(seat);
+  }
+  function mkPeer(seat, initiator) {
+    dropPeer(seat);
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    const p = { pc, audio: null, q: [] };
+    V.peers.set(seat, p);
+    if (V.stream) V.stream.getTracks().forEach(t => pc.addTrack(t, V.stream));
+    pc.onicecandidate = e => { if (e.candidate) tx.emit('voice-signal', { to: seat, data: { ice: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate } }); };
+    pc.ontrack = e => {
+      if (!p.audio) {
+        p.audio = document.createElement('audio');
+        p.audio.autoplay = true; p.audio.setAttribute('playsinline', '');
+        document.body.appendChild(p.audio);
+      }
+      p.audio.srcObject = e.streams[0];
+      p.audio.play().catch(() => toast('Touche l\'écran pour entendre le vocal.'));
+      meter(seat, e.streams[0]);
+    };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') { dropPeer(seat); toast('Connexion vocale perdue avec un joueur.'); } };
+    if (initiator) {
+      pc.onnegotiationneeded = async () => {
+        try { await pc.setLocalDescription(await pc.createOffer()); tx.emit('voice-signal', { to: seat, data: { sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : pc.localDescription } }); }
+        catch (e) { /* négociation ratée */ }
+      };
+    }
+    return p;
+  }
+  tx.on('voice-peers', d => { if (V.on && d && d.seats) d.seats.forEach(seat => mkPeer(seat, true)); });
+  tx.on('voice-left', d => { if (d) dropPeer(d.seat); });
+  tx.on('voice-signal', async d => {
+    if (!V.on || !d) return;
+    let p = V.peers.get(d.from);
+    try {
+      if (d.data.sdp) {
+        if (d.data.sdp.type === 'offer') p = mkPeer(d.from, false);
+        if (!p) return;
+        await p.pc.setRemoteDescription(d.data.sdp);
+        for (const c of p.q.splice(0)) await p.pc.addIceCandidate(c).catch(() => {});
+        if (d.data.sdp.type === 'offer') {
+          await p.pc.setLocalDescription(await p.pc.createAnswer());
+          tx.emit('voice-signal', { to: d.from, data: { sdp: p.pc.localDescription.toJSON ? p.pc.localDescription.toJSON() : p.pc.localDescription } });
+        }
+      } else if (d.data.ice && p) {
+        if (!p.pc.remoteDescription) p.q.push(d.data.ice);
+        else await p.pc.addIceCandidate(d.data.ice).catch(() => {});
+      }
+    } catch (e) { /* signal invalide */ }
+  });
+  function meter(key, stream) {
+    try {
+      const ctx = audioCtx();
+      if (!ctx) return;
+      const src = ctx.createMediaStreamSource(stream);
+      const an = ctx.createAnalyser(); an.fftSize = 512;
+      src.connect(an);
+      V.meters.set(key, { an, buf: new Uint8Array(an.fftSize) });
+    } catch (e) { /* indicateur indisponible */ }
+  }
+  function markSpeaking() {
+    document.querySelectorAll('[data-vseat]').forEach(el => {
+      const k = el.dataset.vseat === 'me' ? 'me' : +el.dataset.vseat;
+      const key = st && k === st.mySeat ? 'me' : k;
+      el.classList.toggle('live', V.live.has(key));
+    });
+  }
+  setInterval(() => {
+    if (!V.meters.size) return;
+    let changed = false;
+    V.meters.forEach((m, k) => {
+      m.an.getByteTimeDomainData(m.buf);
+      let sum = 0;
+      for (let i = 0; i < m.buf.length; i++) { const x = (m.buf[i] - 128) / 128; sum += x * x; }
+      const on = Math.sqrt(sum / m.buf.length) > 0.04 && !(k === 'me' && V.muted);
+      if (on !== V.live.has(k)) { changed = true; on ? V.live.add(k) : V.live.delete(k); }
+    });
+    if (changed) markSpeaking();
+  }, 150);
+
+  /* bruitages, générés par WebAudio */
+  const A = { ctx: null, sfx: store.get('pq_sfx') !== '0', sg: null, noise: null };
+  function audioCtx() {
+    if (A.ctx) return A.ctx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    A.ctx = new AC();
+    A.sg = A.ctx.createGain(); A.sg.gain.value = 0.5; A.sg.connect(A.ctx.destination);
+    const len = A.ctx.sampleRate * 2, nb = A.ctx.createBuffer(1, len, A.ctx.sampleRate), ch = nb.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    A.noise = nb;
+    return A.ctx;
+  }
+  function toggleSound() {
+    A.sfx = !A.sfx; store.set('pq_sfx', A.sfx ? '1' : '0');
+    if (A.sfx) sfx('ding');
+    render();
+  }
+  addEventListener('pointerdown', () => {
+    const ctx = audioCtx();
+    if (ctx && ctx.state === 'suspended') ctx.resume();
+  }, { passive: true });
+  function tone(f, at, d, vol, type) {
+    const ctx = A.ctx, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type || 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + 0.01); g.gain.exponentialRampToValueAtTime(0.0008, at + d);
+    o.connect(g); g.connect(A.sg); o.start(at); o.stop(at + d + 0.05);
+  }
+  function whoosh(at, d, from, to, vol) {
+    const ctx = A.ctx, n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    n.buffer = A.noise; f.type = 'bandpass'; f.Q.value = 1.2;
+    f.frequency.setValueAtTime(from, at); f.frequency.exponentialRampToValueAtTime(to, at + d);
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(vol, at + d * 0.2); g.gain.exponentialRampToValueAtTime(0.0008, at + d);
+    n.connect(f); f.connect(g); g.connect(A.sg); n.start(at, Math.random()); n.stop(at + d + 0.05);
+  }
+  function sfx(kind) {
+    if (!A.sfx) return;
+    const ctx = audioCtx();
+    if (!ctx || ctx.state !== 'running') return;
+    const t = ctx.currentTime + 0.01;
+    switch (kind) {
+      case 'deal': for (let i = 0; i < 4; i++) whoosh(t + i * 0.09, 0.12, 2500, 900, 0.18); break;
+      case 'card': whoosh(t, 0.07, 1800, 600, 0.3); tone(140, t, 0.09, 0.18); break;
+      case 'win': tone(660, t, 0.35, 0.12); tone(990, t + 0.09, 0.45, 0.1); break;
+      case 'ding': tone(1320, t, 0.5, 0.09); tone(1980, t, 0.25, 0.03); break;
+      case 'surm': [523, 659, 784].forEach((f, i) => tone(f, t + i * 0.09, 0.4, 0.09)); break;
+      case 'bole': tone(196, t, 0.6, 0.16, 'triangle'); tone(185, t + 0.05, 0.6, 0.1, 'triangle'); whoosh(t, 0.3, 600, 200, 0.12); break;
+      case 'end': [392, 494, 587, 784].forEach((f, i) => tone(f, t + i * 0.07, 0.8, 0.07)); break;
+      case 'pop': tone(880, t, 0.12, 0.05); break;
+    }
+  }
+  function soundFor(a, b) {
+    if (!b) return;
+    if (!a || a.id !== b.id) return;
+    const me = b.mySeat;
+    if (b.phase !== a.phase) {
+      if (b.phase === 'bidding') sfx('deal');
+      else if (b.phase === 'trickEnd') sfx('win');
+      else if (b.phase === 'surmontage') sfx('surm');
+      else if (b.phase === 'bole') sfx('bole');
+      else if (b.phase === 'handEnd' || b.phase === 'gameOver') sfx('end');
+    }
+    if (b.trick.length > a.trick.length && b.phase !== 'trickEnd') sfx('card');
+    else if (b.phase === 'trickEnd' && a.phase !== 'trickEnd' && b.trick.length > a.trick.length) sfx('card');
+    const myTurn = x => ['bidding', 'playing'].includes(x.phase) && x.turn === me;
+    if (myTurn(b) && !myTurn(a)) setTimeout(() => sfx('ding'), 180);
+  }
 
   /* ---------- partage du lien ---------- */
   async function invite(id) {
@@ -404,6 +669,7 @@
     if (d.join != null) return tx.emit('join', { tableId: +d.join });
     if (d.invite != null) return invite(+d.invite);
     if (d.bid) return act({ type: 'bid', value: +d.bid });
+    if (d.rebid) return act({ type: 'rebid', value: +d.rebid });
     if (d.card) return tapCard(d.card);
     if (d.suit) {
       const f = forcedSuit();
@@ -424,6 +690,10 @@
       case 'reset': return act({ type: 'reset' });
       case 'next': return act({ type: 'next' });
       case 'bole': return act({ type: 'bole' });
+      case 't-chat': return openChat();
+      case 't-voice': return V.on ? voiceLeave() : voiceJoin();
+      case 't-mute': return voiceMute();
+      case 't-sound': return toggleSound();
       case 'play': if (chosen) playCard(chosen); return;
       case 'vok': return act({ type: 'vote', value: 'ok' });
       case 'vno': return act({ type: 'vote', value: 'denonce' });
@@ -433,6 +703,8 @@
         const playing = st && !['waiting', 'gameOver'].includes(st.phase);
         if (playing && !backArmed) { backArmed = true; render(); setTimeout(() => { backArmed = false; if (st) render(); }, 4000); return; }
         backArmed = false; prevTrick = 0; selSuit = null; chosen = null;
+        if (V.on) voiceLeave(true);
+        chatForm.classList.remove('on');
         if (location.hash) history.replaceState(null, '', location.pathname);
         return tx.emit('leave');
       }

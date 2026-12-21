@@ -81,3 +81,11 @@ Le jeu tourne sur le port 3000 de ton téléphone. Les autres doivent être sur 
 
 - Les tournois (poules et tableau final).
 - Les autres formes de triche et de dénonciation prévues pour la version 2.
+
+## Chat, vocal et sons
+
+- **Chat écrit** : bouton bulle à côté de ton nom. Les messages défilent sur la table, nom en rouge, et s'effacent après quelques secondes.
+- **Vocal** : bouton micro pour rejoindre ou quitter le vocal, puis bouton pour couper ton micro. Chacun le rejoint quand il veut. La voix passe directement entre les téléphones (WebRTC).
+  Limite : sans serveur relais (TURN), certains réseaux mobiles ou wifi d'entreprise peuvent bloquer la voix. Le texte, lui, marche toujours.
+- **Bruitages** : bouton haut-parleur pour couper ou remettre les sons du jeu (distribution, carte posée, pli gagné, ton tour). Ils marchent après ton premier toucher sur l'écran.
+- **Annonces** : une fois les 4 annonces faites, la partie démarre au bout de 5 secondes. Jusqu'à la première carte jouée, chacun peut encore modifier son annonce sans aucune pénalité.

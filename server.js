@@ -19,7 +19,7 @@ const hub = new Hub({
 });
 
 io.on('connection', socket => {
-  for (const ev of ['hello', 'rename', 'join', 'leave', 'act']) {
+  for (const ev of ['hello', 'rename', 'join', 'leave', 'act', 'chat', 'voice-join', 'voice-leave', 'voice-signal']) {
     socket.on(ev, data => {
       try { hub.handle(socket.id, ev, data); } catch (e) { console.error(e); }
     });

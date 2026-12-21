@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'));
   else root.PiqueTable = factory(root.PiqueEngine);
 })(typeof self !== 'undefined' ? self : this, function (E) {
-  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 9000, boleBot: 1800 };
+  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 9000, boleBot: 1800, confirm: 5000 };
   const BOT_NAMES = ['Kodjo', 'Afi', 'Sènan', 'Yao', 'Ablavi', 'Dossou', 'Koffi', 'Mawuena', 'Rachida', 'Fifamè'];
   const TABLE_NAMES = ['Table Cotonou', 'Table Calavi', 'Table Lokossa', 'Table Ouidah'];
 
@@ -18,6 +18,9 @@
       this.bots = false;
       this.seats = [null, null, null, null]; // {name, clientId, bot, connected}
       this.timer = null;
+      this.chat = [];
+      this.chatSeq = 0;
+      this.voice = new Set();
       this.toWaiting();
     }
 
@@ -122,6 +125,7 @@
           this.toWaiting(); break;
         }
         case 'bid': return this.doBid(i, a.value);
+        case 'rebid': return this.doRebid(i, a.value);
         case 'play': return this.doPlay(i, a.card);
         case 'bole': return this.doBole(i);
         case 'vote': return this.doVote(i, a.value);
@@ -145,7 +149,7 @@
       this.botBole = b == null ? null : b;
     }
 
-    canBole() { return this.phase === 'bidding' || this.phase === 'surmontage' || (this.phase === 'playing' && this.tricksPlayed === 0 && this.trick.length === 0); }
+    canBole() { return this.phase === 'bidding' || this.phase === 'confirm' || this.phase === 'surmontage' || (this.phase === 'playing' && this.tricksPlayed === 0 && this.trick.length === 0); }
 
     doBid(i, v) {
       v = Math.round(+v);
@@ -154,16 +158,38 @@
       this.bids[i] = v;
       this.say(this.nameOf(i) + ' annonce ' + v + '.');
       if (this.bids.every(b => b != null)) {
-        const s = E.surmontage(this.bids);
-        this.finalBids = s.bids;
-        this.surmK = s.k;
+        this.applyBids();
         this.turn = (this.dealer + 1) % 4;
-        if (s.k > 0) {
-          this.phase = 'surmontage';
-          this.say('Surmontage : tout le monde +' + s.k + ' (' + (13 - this.bids.reduce((a, b) => a + b, 0)) + ' plis en l\'air).');
-        } else this.phase = 'playing';
+        this.phase = 'confirm';
+        this.say('Toutes les annonces sont faites : la partie va bientôt démarrer.');
       } else this.turn = (i + 1) % 4;
       if (this.botBole === i) this.botBole = null;
+      this.changed();
+      return { ok: true };
+    }
+
+    applyBids() {
+      const s = E.surmontage(this.bids);
+      this.finalBids = s.bids;
+      this.surmK = s.k;
+    }
+    canRebid() {
+      return this.phase === 'confirm' || this.phase === 'surmontage' ||
+        (this.phase === 'playing' && this.tricksPlayed === 0 && this.trick.length === 0);
+    }
+    surmMsg() { return 'Surmontage : tout le monde +' + this.surmK + ' (' + (13 - this.bids.reduce((a, b) => a + b, 0)) + ' plis en l\'air).'; }
+    doRebid(i, v) {
+      v = Math.round(+v);
+      if (!this.canRebid()) return { error: 'On ne peut plus changer d\'annonce : la première carte est jouée.' };
+      if (this.seats[i].bot || this.bids[i] == null) return { error: 'Impossible de modifier cette annonce.' };
+      if (!(v >= E.MIN_BID && v <= E.MAX_BID)) return { error: 'Annonce entre 2 et 13.' };
+      if (v === this.bids[i]) return { ok: true };
+      this.bids[i] = v;
+      const before = this.surmK;
+      this.applyBids();
+      this.say(this.nameOf(i) + ' change son annonce : ' + v + '.');
+      if (this.phase === 'surmontage' && this.surmK === 0) this.phase = 'playing';
+      else if (this.phase === 'playing' && this.surmK !== before && this.surmK > 0) this.say(this.surmMsg());
       this.changed();
       return { ok: true };
     }
@@ -277,6 +303,10 @@
           if (isBot(j)) return this.schedule(() => this.doBid(j, E.botBid(this.hands[j])), rnd());
           return this.schedule(() => this.doBid(j, E.botBid(this.hands[j])), DELAY.turn);
         }
+        case 'confirm': return this.schedule(() => {
+          if (this.surmK > 0) { this.phase = 'surmontage'; this.say(this.surmMsg()); }
+          else this.phase = 'playing';
+        }, DELAY.confirm);
         case 'surmontage': return this.schedule(() => { this.phase = 'playing'; }, DELAY.surm);
         case 'playing': {
           const j = this.turn;
@@ -322,6 +352,9 @@
         trickWinner: this.phase === 'trickEnd' ? this.lastTrick.winner : null,
         tricksPlayed: this.tricksPlayed,
         turn: this.turn, dealer: this.dealer, canBole: this.canBole() && me >= 0,
+        canRebid: me >= 0 && this.canRebid() && this.bids[me] != null,
+        chat: this.chat.slice(-30),
+        voice: this.seats.map(s => !!(s && !s.bot && this.voice.has(s.clientId))),
         remaining: Math.max(0, this.deadline - Date.now()),
         scores: this.scores, history: this.history, log: this.log.slice(-4),
         tiebreak: this.tiebreak, ranking: this.ranking, handResult: this.handResult,
@@ -355,6 +388,13 @@
       this.conns = new Map(); // conn -> {clientId, name, tableId}
       this.lobby = new Lobby(t => this.push(t));
     }
+    members(t) { return [...this.conns].filter(([, c]) => c.tableId === t.id && t.seatOf(c.clientId) >= 0); }
+    voiceOff(c, t) {
+      if (!t || !c.clientId || !t.voice.has(c.clientId)) return;
+      t.voice.delete(c.clientId);
+      const seat = t.reservedSeat(c.clientId);
+      for (const [conn] of this.members(t)) this.io.send(conn, 'voice-left', { seat });
+    }
     push(t) {
       for (const [conn, c] of this.conns) if (c.tableId === t.id) this.io.send(conn, 'state', t.view(c.clientId));
       this.io.broadcast('lobby', this.lobby.summary());
@@ -383,7 +423,50 @@
           if (r.ok) { c.tableId = nt.id; this.push(nt); } else this.io.send(conn, 'toast', r.error);
           break;
         }
+        case 'chat': {
+          if (!t) return;
+          const seat = t.seatOf(c.clientId);
+          if (seat < 0) return;
+          const text = String(d.text || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 140);
+          if (!text) return;
+          const now = Date.now();
+          if (now - (c.lastChat || 0) < 800) { this.io.send(conn, 'toast', 'Doucement, un message à la fois.'); return; }
+          c.lastChat = now;
+          const msg = { id: ++t.chatSeq, seat, name: t.nameOf(seat), text, t: now };
+          t.chat.push(msg);
+          if (t.chat.length > 30) t.chat.shift();
+          for (const [m] of this.members(t)) this.io.send(m, 'chat', msg);
+          break;
+        }
+        case 'voice-join': {
+          if (!t) return;
+          const seat = t.seatOf(c.clientId);
+          if (seat < 0) return;
+          const others = [];
+          for (const [m, mc] of this.members(t)) {
+            if (mc.clientId === c.clientId || !t.voice.has(mc.clientId)) continue;
+            others.push(t.seatOf(mc.clientId));
+            this.io.send(m, 'voice-joined', { seat });
+          }
+          t.voice.add(c.clientId);
+          this.io.send(conn, 'voice-peers', { seats: [...new Set(others)] });
+          this.push(t);
+          break;
+        }
+        case 'voice-leave': { this.voiceOff(c, t); if (t) this.push(t); break; }
+        case 'voice-signal': {
+          if (!t || !t.voice.has(c.clientId)) return;
+          const from = t.seatOf(c.clientId), to = +d.to;
+          const target = t.seats[to];
+          if (from < 0 || !target || target.bot) return;
+          let size = 0;
+          try { size = JSON.stringify(d.data).length; } catch (e) { return; }
+          if (size > 20000) return;
+          for (const [m, mc] of this.members(t)) if (mc.clientId === target.clientId) this.io.send(m, 'voice-signal', { from, data: d.data });
+          break;
+        }
         case 'leave': {
+          this.voiceOff(c, t);
           if (t) t.leave(c.clientId);
           c.tableId = null;
           this.io.send(conn, 'state', null);
@@ -402,7 +485,11 @@
       this.conns.delete(conn);
       if (!c || c.tableId == null) return;
       const still = [...this.conns.values()].some(x => x.clientId === c.clientId);
-      if (!still) this.lobby.get(c.tableId).disconnect(c.clientId);
+      if (!still) {
+        const t = this.lobby.get(c.tableId);
+        this.voiceOff(c, t);
+        t.disconnect(c.clientId);
+      }
     }
   }
 
