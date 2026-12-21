@@ -63,20 +63,6 @@
   const canInstall = () => !window.PIQUE_LOCAL && !standalone && (installEvt || isIOS);
   const installBtn = () => canInstall() ? '<button class="ghost" id="install">Installer l\'appli</button>' : '';
 
-  /* ---------- effet de couleur au toucher ---------- */
-  const COLORS = ['#e0795a', '#7fb7a4', '#e8c36a', '#8fa6e8'];
-  let ci = 0;
-  const fx = document.getElementById('fx');
-  addEventListener('pointerdown', e => {
-    if (!fx || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const c = COLORS[ci++ % COLORS.length];
-    for (const k of ['f', 'r']) {
-      const s = document.createElement('span');
-      s.className = k; s.style.left = e.clientX + 'px'; s.style.top = e.clientY + 'px'; s.style.setProperty('--c', c);
-      s.addEventListener('animationend', () => s.remove());
-      fx.appendChild(s);
-    }
-  }, { passive: true });
 
   const initial = n => esc(String(n || '?').trim().charAt(0).toUpperCase());
   const link = id => location.origin + location.pathname + '#table-' + (id + 1);

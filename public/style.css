@@ -18,11 +18,7 @@ code{font:13px/1.4 ui-monospace,Menlo,monospace;color:var(--mute);overflow-wrap:
 .card img{display:block;width:100%;height:100%;pointer-events:none}
 
 /* effet au toucher */
-#fx{position:fixed;inset:0;pointer-events:none;z-index:80;overflow:hidden}
-#fx span{position:absolute;width:200px;height:200px;margin:-100px 0 0 -100px;border-radius:50%;opacity:0;animation:rip .65s ease-out forwards}
-#fx span.f{background:radial-gradient(circle,var(--c) 0,transparent 68%)}
-#fx span.r{border:2px solid var(--c);animation-duration:.75s}
-@keyframes rip{0%{opacity:.5;transform:scale(.08)}100%{opacity:0;transform:scale(1.5)}}
+}
 
 /* accueil & salon */
 .page{min-height:100%;padding:max(20px,env(safe-area-inset-top)) max(16px,5vw) 40px}
@@ -70,7 +66,8 @@ code{font:13px/1.4 ui-monospace,Menlo,monospace;color:var(--mute);overflow-wrap:
 .bar .t b{font-family:'Source Serif 4',Georgia,serif;font-weight:600;font-size:17px;display:block;white-space:nowrap}
 .bar .t span{font-size:13px;color:var(--mute)}
 .bar button{padding:0 12px;font-size:14px;flex:none}
-.board{position:relative;margin:0 10px;border-radius:22px;border:1px solid var(--line);background:#1b1a18 url(fond-as.svg) center/contain no-repeat;overflow:hidden}
+.board{position:relative;margin:0 10px;border-radius:22px;border:1px solid var(--line);background:#1b1a18;overflow:hidden;isolation:isolate}
+.board::before{content:"";position:absolute;inset:0;z-index:-1;background:url(fond-as.svg) center/cover no-repeat;opacity:.32;-webkit-mask-image:radial-gradient(ellipse 70% 65% at 50% 50%,#000 30%,transparent 100%);mask-image:radial-gradient(ellipse 70% 65% at 50% 50%,#000 30%,transparent 100%)}
 .opp{position:absolute;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:7px;align-items:center;background:rgba(42,41,39,.92);border:1px solid var(--line);border-radius:14px;padding:6px 9px 6px 6px;width:clamp(104px,30vw,170px);line-height:1.2;z-index:3}
 .opp b{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
 .opp small{font-size:12px;color:var(--mute);display:block;white-space:nowrap}
@@ -189,7 +186,7 @@ tfoot td{font-weight:700;font-size:16px;border-bottom:0}
   .hero{grid-template-columns:1fr;min-height:0;gap:8px}
   .hero img{max-height:38vh}
 }
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}#fx{display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* téléphone en portrait : adversaires alignés en haut, le pli garde le centre */
 @media (max-width:600px) and (orientation:portrait){
   .opp{top:8px;width:calc((100% - 28px)/3);grid-template-columns:minmax(0,1fr);padding:6px 8px;text-align:center;justify-items:center}

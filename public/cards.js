@@ -1,4 +1,4 @@
-/* Cartes : vraies images (Vectorized Playing Cards de Chris Aguilar, licence LGPL, dossier cartes/). */
+/* Cartes : jeu « circuit » dessiné pour le Pique (dossier cartes/, généré par gen-cartes.js). */
 (function (root) {
   const R = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
   const file = c => (R[+c.slice(1)] || c.slice(1)) + c[0];
