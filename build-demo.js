@@ -1,7 +1,8 @@
-/* Construit demo.html : une seule page, jouable hors ligne contre 3 bots (sans serveur). */
+/* Construit demo/ : une page jouable hors ligne contre 3 bots (sans serveur), avec les images des cartes. */
 const fs = require('fs');
 const path = require('path');
-const read = p => fs.readFileSync(path.join(__dirname, p), 'utf8');
+const root = __dirname;
+const read = p => fs.readFileSync(path.join(root, p), 'utf8');
 let html = read('public/index.html');
 const inline = (src, file) => { html = html.replace(`<script src="${src}"></script>`, () => `<script>\n${read(file)}\n</script>`); };
 html = html.replace('<script src="/socket.io/socket.io.js"></script>', '<script>window.PIQUE_LOCAL = true;</script>');
@@ -10,5 +11,11 @@ inline('/shared/table.js', 'shared/table.js');
 inline('cards.js', 'public/cards.js');
 inline('app.js', 'public/app.js');
 html = html.replace('<link rel="stylesheet" href="style.css">', () => `<style>\n${read('public/style.css')}\n</style>`);
-fs.writeFileSync(path.join(__dirname, 'demo.html'), html);
-console.log('demo.html prêt (' + Math.round(html.length / 1024) + ' Ko)');
+html = html.replace(/<link rel="manifest"[^>]*>\n/, '').replace(/<link rel="apple-touch-icon"[^>]*>\n/, '').replace(/<link rel="icon"[^>]*>\n/, '');
+const out = path.join(root, 'demo');
+fs.rmSync(out, { recursive: true, force: true });
+fs.mkdirSync(path.join(out, 'cartes'), { recursive: true });
+fs.writeFileSync(path.join(out, 'index.html'), html);
+fs.copyFileSync(path.join(root, 'public/fond-as.svg'), path.join(out, 'fond-as.svg'));
+for (const f of fs.readdirSync(path.join(root, 'public/cartes'))) if (f.endsWith('.svg')) fs.copyFileSync(path.join(root, 'public/cartes', f), path.join(out, 'cartes', f));
+console.log('demo/ prêt');

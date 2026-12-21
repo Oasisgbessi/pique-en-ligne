@@ -3,6 +3,22 @@
 Jeu de Pique à 4, chacun pour soi, avec 4 tables, des bots pour les places vides,
 une limite de points réglable par table, le surmontage et la main bolée avec dénonciation.
 
+## Jouer entre amis
+
+- Le jeu est en ligne : https://pique-en-ligne.onrender.com
+- Chacun choisit un pseudo, gardé sur son téléphone : pas de compte à créer.
+- Pour jouer à la même table : un joueur rejoint une table, touche « Inviter des amis » et envoie
+  le lien (par exemple `…/#table-2`). Ceux qui l'ouvrent arrivent directement à cette table.
+- Le premier assis est l'hôte. Il choisit la limite de points et s'il veut compléter avec des bots.
+  Sans bots, la partie ne démarre qu'à 4 joueurs.
+- Si quelqu'un quitte en cours de partie, un bot garde sa place et ses points jusqu'à son retour.
+
+## Installer l'appli sur le téléphone
+
+- Android (Chrome) : bouton « Installer l'appli » dans le salon, ou menu ⋮ > « Installer l'application ».
+- iPhone : ouvrir le lien dans Safari, bouton Partager, puis « Sur l'écran d'accueil ».
+- L'appli s'ouvre alors en plein écran, avec son icône, comme une vraie application.
+
 ## Lancer sur ton PC (pour tester)
 
 1. Installe Node.js 18 ou plus récent (nodejs.org).
@@ -40,7 +56,9 @@ Le jeu tourne sur le port 3000 de ton téléphone. Les autres doivent être sur 
 - `shared/table.js` : les tables, l'arbitre, les minuteries, le salon.
 - `server.js` : le serveur Socket.io.
 - `public/` : l'interface et le dessin des cartes (`cards.js`).
-- `build-demo.js` : fabrique `demo.html`, une version solo contre 3 bots, sans serveur.
+- `public/cartes/` : les images des cartes (Vectorized Playing Cards de Chris Aguilar, licence LGPL, voir le dossier).
+- `public/fond-as.svg` : l'as de pique du fond de table. Pour le remplacer par une autre image, garde le même nom ou change-le dans `style.css`.
+- `build-demo.js` : fabrique le dossier `demo/`, une version solo contre 3 bots, sans serveur.
 
 ## Règles codées
 

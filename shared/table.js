@@ -15,6 +15,7 @@
       this.name = TABLE_NAMES[id] || 'Table ' + (id + 1);
       this.notify = notify;
       this.limit = 100;
+      this.bots = false;
       this.seats = [null, null, null, null]; // {name, clientId, bot, connected}
       this.timer = null;
       this.toWaiting();
@@ -100,10 +101,18 @@
           if (!(v >= 20 && v <= 2000)) return { error: 'Limite entre 20 et 2000.' };
           this.limit = v; this.say('Limite fixée à ' + v + ' points.'); break;
         }
+        case 'bots': {
+          if (!host || this.inGame()) return { error: 'Seul l\'hôte choisit, avant la partie.' };
+          this.bots = !!a.value;
+          this.say(this.bots ? 'Les places vides seront prises par des bots.' : 'Partie sans bots : il faut 4 joueurs.');
+          break;
+        }
         case 'start': {
           if (!host) return { error: 'Seul l\'hôte lance la partie.' };
           if (this.phase === 'gameOver') this.toWaiting();
           if (this.phase !== 'waiting') return { error: 'La partie est déjà lancée.' };
+          const missing = this.seats.filter(x => !x).length;
+          if (missing && !this.bots) return { error: 'Il manque ' + missing + ' joueur' + (missing > 1 ? 's' : '') + '. Attends tes amis ou active les bots.' };
           for (let j = 0; j < 4; j++) if (!this.seats[j]) this.seats[j] = { name: this.botName(), clientId: null, bot: true, connected: true };
           this.say('La partie commence. Objectif : ' + this.limit + ' points.');
           this.startHand(); break;
@@ -303,7 +312,7 @@
       const me = this.seatOf(clientId);
       const b = this.bole;
       return {
-        id: this.id, name: this.name, limit: this.limit, phase: this.phase,
+        id: this.id, name: this.name, limit: this.limit, phase: this.phase, bots: this.bots,
         mySeat: me, host: this.hostSeat(),
         seats: this.seats.map((s, j) => s && { name: s.name, bot: s.bot, connected: s.connected, cards: this.hands[j].length }),
         hand: me >= 0 ? this.hands[me] : [],
@@ -325,7 +334,7 @@
     }
     summary() {
       return {
-        id: this.id, name: this.name, limit: this.limit, phase: this.phase,
+        id: this.id, name: this.name, limit: this.limit, phase: this.phase, bots: this.bots,
         seats: this.seats.map(s => s && { name: s.name, bot: s.bot }),
         humans: this.humans()
       };
