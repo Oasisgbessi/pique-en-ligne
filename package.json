@@ -1,0 +1,15 @@
+{
+  "name": "pique-en-ligne",
+  "version": "1.0.0",
+  "description": "Jeu de Pique en ligne entre amis : 4 tables, bots, main bolée, surmontage",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node build-demo.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}

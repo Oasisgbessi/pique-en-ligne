@@ -1,0 +1,401 @@
+/* Tables, arbitre et salon — partagés entre le serveur et la démo hors ligne. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'));
+  else root.PiqueTable = factory(root.PiqueEngine);
+})(typeof self !== 'undefined' ? self : this, function (E) {
+  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 9000, boleBot: 1800 };
+  const BOT_NAMES = ['Kodjo', 'Afi', 'Sènan', 'Yao', 'Ablavi', 'Dossou', 'Koffi', 'Mawuena', 'Rachida', 'Fifamè'];
+  const TABLE_NAMES = ['Table Cotonou', 'Table Calavi', 'Table Lokossa', 'Table Ouidah'];
+
+  const clean = s => String(s || '').replace(/[<>]/g, '').trim().slice(0, 18);
+
+  class Table {
+    constructor(id, notify) {
+      this.id = id;
+      this.name = TABLE_NAMES[id] || 'Table ' + (id + 1);
+      this.notify = notify;
+      this.limit = 100;
+      this.seats = [null, null, null, null]; // {name, clientId, bot, connected}
+      this.timer = null;
+      this.toWaiting();
+    }
+
+    /* ---------- utilitaires ---------- */
+    seatOf(clientId) { return this.seats.findIndex(s => s && s.clientId === clientId && !s.bot); }
+    reservedSeat(clientId) { return this.seats.findIndex(s => s && s.clientId === clientId); }
+    hostSeat() { return this.seats.findIndex(s => s && !s.bot); }
+    humans() { return this.seats.filter(s => s && !s.bot).length; }
+    say(msg) { this.log.push(msg); if (this.log.length > 8) this.log.shift(); }
+    nameOf(i) { return this.seats[i] ? this.seats[i].name : '?'; }
+    inGame() { return !['waiting', 'gameOver'].includes(this.phase); }
+    botName() {
+      const used = this.seats.filter(Boolean).map(s => s.name);
+      return BOT_NAMES.find(n => !used.includes(n)) || 'Bot';
+    }
+    schedule(fn, ms) { this.deadline = Date.now() + ms; this.timer = setTimeout(() => { this.timer = null; fn(); this.changed(); }, ms); }
+    changed() { clearTimeout(this.timer); this.timer = null; this.deadline = 0; this.advance(); this.notify(this); }
+
+    toWaiting() {
+      clearTimeout(this.timer);
+      this.phase = 'waiting';
+      this.seats = this.seats.map(s => (s && !s.bot && s.connected) ? s : null);
+      this.scores = [0, 0, 0, 0];
+      this.history = [];
+      this.dealer = 0;
+      this.log = [];
+      this.tiebreak = false;
+      this.ranking = null;
+      this.clearHand();
+    }
+    clearHand() {
+      this.hands = [[], [], [], []];
+      this.bids = [null, null, null, null];
+      this.finalBids = null;
+      this.surmK = 0;
+      this.won = [0, 0, 0, 0];
+      this.trick = [];
+      this.lastTrick = null;
+      this.tricksPlayed = 0;
+      this.turn = -1;
+      this.bole = null;
+      this.handResult = null;
+      this.botBole = null;
+      this.deadline = 0;
+    }
+
+    /* ---------- places ---------- */
+    sit(clientId, name, seat) {
+      name = clean(name) || 'Joueur';
+      if (this.seatOf(clientId) >= 0) { this.seats[this.seatOf(clientId)].connected = true; this.changed(); return { ok: true }; }
+      const mine = this.reservedSeat(clientId);
+      let i = mine >= 0 ? mine : (seat != null && seat >= 0 && seat < 4 ? seat : -1);
+      const free = j => !this.seats[j] || this.seats[j].bot;
+      if (i < 0 || !free(i)) i = [0, 1, 2, 3].find(free);
+      if (i == null) return { ok: false, error: 'Cette table est complète.' };
+      const wasBot = this.seats[i] && this.seats[i].bot;
+      this.seats[i] = { name, clientId, bot: false, connected: true };
+      this.say(wasBot ? name + ' prend la place du bot.' : name + ' s\'assoit.');
+      this.changed();
+      return { ok: true };
+    }
+    leave(clientId) {
+      const i = this.seatOf(clientId);
+      if (i < 0) return;
+      const s = this.seats[i];
+      if (this.inGame()) { s.bot = true; s.connected = false; this.say(s.name + ' est parti, un bot joue sa main.'); }
+      else this.seats[i] = null;
+      this.changed();
+    }
+    disconnect(clientId) { this.leave(clientId); }
+
+    /* ---------- actions ---------- */
+    act(clientId, a) {
+      const i = this.seatOf(clientId);
+      if (i < 0) return { error: 'Tu n\'es pas assis à cette table.' };
+      const host = i === this.hostSeat();
+      switch (a && a.type) {
+        case 'limit': {
+          if (!host || this.inGame()) return { error: 'Seul l\'hôte règle la limite, avant la partie.' };
+          const v = Math.round(+a.value);
+          if (!(v >= 20 && v <= 2000)) return { error: 'Limite entre 20 et 2000.' };
+          this.limit = v; this.say('Limite fixée à ' + v + ' points.'); break;
+        }
+        case 'start': {
+          if (!host) return { error: 'Seul l\'hôte lance la partie.' };
+          if (this.phase === 'gameOver') this.toWaiting();
+          if (this.phase !== 'waiting') return { error: 'La partie est déjà lancée.' };
+          for (let j = 0; j < 4; j++) if (!this.seats[j]) this.seats[j] = { name: this.botName(), clientId: null, bot: true, connected: true };
+          this.say('La partie commence. Objectif : ' + this.limit + ' points.');
+          this.startHand(); break;
+        }
+        case 'reset': {
+          if (!host || this.phase !== 'gameOver') return { error: 'Impossible maintenant.' };
+          this.toWaiting(); break;
+        }
+        case 'bid': return this.doBid(i, a.value);
+        case 'play': return this.doPlay(i, a.card);
+        case 'bole': return this.doBole(i);
+        case 'vote': return this.doVote(i, a.value);
+        case 'next': {
+          if (!host || this.phase !== 'handEnd') return { error: 'Impossible maintenant.' };
+          clearTimeout(this.timer); this.checkEnd(); break;
+        }
+        default: return { error: 'Action inconnue.' };
+      }
+      this.changed();
+      return { ok: true };
+    }
+
+    startHand() {
+      this.clearHand();
+      this.hands = E.deal();
+      this.phase = 'bidding';
+      this.turn = (this.dealer + 1) % 4;
+      this.say(this.nameOf(this.dealer) + ' distribue.' + (this.tiebreak ? ' Main de départage.' : ''));
+      const b = [0, 1, 2, 3].find(j => this.seats[j].bot && E.boleReason(this.hands[j]) && Math.random() < 0.9);
+      this.botBole = b == null ? null : b;
+    }
+
+    canBole() { return this.phase === 'bidding' || this.phase === 'surmontage' || (this.phase === 'playing' && this.tricksPlayed === 0 && this.trick.length === 0); }
+
+    doBid(i, v) {
+      v = Math.round(+v);
+      if (this.phase !== 'bidding' || this.turn !== i) return { error: 'Ce n\'est pas à toi d\'annoncer.' };
+      if (!(v >= E.MIN_BID && v <= E.MAX_BID)) return { error: 'Annonce entre 2 et 13.' };
+      this.bids[i] = v;
+      this.say(this.nameOf(i) + ' annonce ' + v + '.');
+      if (this.bids.every(b => b != null)) {
+        const s = E.surmontage(this.bids);
+        this.finalBids = s.bids;
+        this.surmK = s.k;
+        this.turn = (this.dealer + 1) % 4;
+        if (s.k > 0) {
+          this.phase = 'surmontage';
+          this.say('Surmontage : tout le monde +' + s.k + ' (' + (13 - this.bids.reduce((a, b) => a + b, 0)) + ' plis en l\'air).');
+        } else this.phase = 'playing';
+      } else this.turn = (i + 1) % 4;
+      if (this.botBole === i) this.botBole = null;
+      this.changed();
+      return { ok: true };
+    }
+
+    doPlay(i, card) {
+      if (this.phase !== 'playing' || this.turn !== i) return { error: 'Ce n\'est pas ton tour.' };
+      const h = this.hands[i];
+      if (!h.includes(card)) return { error: 'Carte introuvable.' };
+      if (!E.legalPlays(h, this.trick).includes(card)) return { error: 'Tu dois fournir la couleur demandée.' };
+      this.hands[i] = h.filter(c => c !== card);
+      this.trick.push({ seat: i, card });
+      this.botBole = null;
+      if (this.trick.length < 4) this.turn = (i + 1) % 4;
+      else {
+        const w = E.trickWinner(this.trick);
+        this.won[w]++;
+        this.lastTrick = { cards: this.trick.slice(), winner: w };
+        this.turn = w;
+        this.phase = 'trickEnd';
+      }
+      this.changed();
+      return { ok: true };
+    }
+
+    doBole(i) {
+      if (!this.canBole()) return { error: 'On ne peut déclarer bolé qu\'avant la première carte.' };
+      if (this.bole) return { error: 'Une déclaration est déjà en cours.' };
+      this.bole = { seat: i, hand: this.hands[i].slice(), votes: {}, back: this.phase, result: null, reason: null };
+      this.phase = 'bole';
+      this.botBole = null;
+      this.say(this.nameOf(i) + ' déclare le jeu bolé ! Ses cartes sont sur la table.');
+      this.changed();
+      return { ok: true };
+    }
+
+    doVote(i, v) {
+      const b = this.bole;
+      if (this.phase !== 'bole' || !b || b.result) return { error: 'Aucune déclaration à juger.' };
+      if (i === b.seat) return { error: 'Tu ne peux pas juger ta propre déclaration.' };
+      if (b.votes[i]) return { error: 'Tu as déjà répondu.' };
+      b.votes[i] = v === 'denonce' ? 'denonce' : 'ok';
+      if (b.votes[i] === 'denonce') this.say(this.nameOf(i) + ' verse contre ' + this.nameOf(b.seat) + ' !');
+      this.changed();
+      return { ok: true };
+    }
+
+    resolveBole() {
+      const b = this.bole;
+      const reason = E.boleReason(b.hand);
+      const denounced = Object.values(b.votes).includes('denonce');
+      b.reason = reason;
+      b.penalty = null;
+      if (!denounced) {
+        b.result = 'accepte';
+        this.say('Personne ne conteste : on redistribue.');
+      } else if (reason) {
+        b.result = 'valable';
+        this.say('L\'arbitre vérifie : bolé valable (' + reason + '). On redistribue.');
+      } else {
+        b.result = 'triche';
+        const bidOf = j => (this.finalBids ? this.finalBids[j] : this.bids[j]);
+        const pts = [0, 1, 2, 3].map(j => {
+          const n = bidOf(j);
+          const p = n != null ? 10 * n : 20;
+          return j === b.seat ? -p : p;
+        });
+        pts.forEach((p, j) => { this.scores[j] += p; });
+        b.penalty = pts;
+        this.history.push({ type: 'triche', cheater: b.seat, pts });
+        this.say('Triche ! ' + this.nameOf(b.seat) + ' perd ' + (-pts[b.seat]) + ' points, les autres prennent leurs annonces.');
+      }
+      this.phase = 'boleResult';
+    }
+
+    endHand() {
+      const pts = this.finalBids.map((b, j) => E.scoreHand(b, this.won[j]));
+      pts.forEach((p, j) => { this.scores[j] += p; });
+      this.handResult = { bids: this.finalBids.slice(), asked: this.bids.slice(), surm: this.surmK, won: this.won.slice(), pts };
+      this.history.push({ type: 'main', bids: this.finalBids.slice(), surm: this.surmK, won: this.won.slice(), pts });
+      this.say('Fin de la main. ' + pts.map((p, j) => this.nameOf(j) + ' ' + (p > 0 ? '+' : '') + p).join(', ') + '.');
+      this.dealer = (this.dealer + 1) % 4;
+      this.phase = 'handEnd';
+    }
+
+    checkEnd() {
+      const max = Math.max(...this.scores);
+      if (max >= this.limit) {
+        const top = [0, 1, 2, 3].filter(j => this.scores[j] === max);
+        if (top.length === 1) {
+          this.ranking = [0, 1, 2, 3].sort((a, b) => this.scores[b] - this.scores[a]);
+          this.phase = 'gameOver';
+          this.tiebreak = false;
+          this.say(this.nameOf(top[0]) + ' gagne la partie avec ' + max + ' points !');
+          return;
+        }
+        this.tiebreak = true;
+        this.say('Égalité à ' + max + ' entre ' + top.map(j => this.nameOf(j)).join(' et ') + ' : partie supplémentaire.');
+      }
+      this.startHand();
+    }
+
+    /* ---------- moteur du temps : bots, minuteries, transitions ---------- */
+    advance() {
+      if (this.inGame() && this.humans() === 0) return this.schedule(() => this.toWaiting(), 180000);
+      const rnd = () => DELAY.botMin + Math.random() * (DELAY.botMax - DELAY.botMin);
+      const isBot = j => this.seats[j] && this.seats[j].bot;
+      switch (this.phase) {
+        case 'bidding': {
+          if (this.botBole != null) { const j = this.botBole; return this.schedule(() => { if (this.canBole() && !this.bole) this.doBole(j); this.botBole = null; }, DELAY.boleBot); }
+          const j = this.turn;
+          if (isBot(j)) return this.schedule(() => this.doBid(j, E.botBid(this.hands[j])), rnd());
+          return this.schedule(() => this.doBid(j, E.botBid(this.hands[j])), DELAY.turn);
+        }
+        case 'surmontage': return this.schedule(() => { this.phase = 'playing'; }, DELAY.surm);
+        case 'playing': {
+          const j = this.turn;
+          const move = () => this.doPlay(j, E.botPlay(this.hands[j], this.trick, this.finalBids[j], this.won[j]));
+          return this.schedule(move, isBot(j) ? rnd() : DELAY.turn);
+        }
+        case 'trickEnd': return this.schedule(() => {
+          this.trick = [];
+          this.tricksPlayed++;
+          if (this.tricksPlayed >= 13) this.endHand();
+          else this.phase = 'playing';
+        }, DELAY.trick);
+        case 'bole': {
+          const b = this.bole;
+          const pending = [0, 1, 2, 3].filter(j => j !== b.seat && !b.votes[j]);
+          const bot = pending.find(isBot);
+          if (bot != null) return this.schedule(() => this.doVote(bot, E.botVote(b.hand)), DELAY.boleVote);
+          if (!pending.length) return this.schedule(() => this.resolveBole(), 400);
+          if (!b.until) b.until = Date.now() + DELAY.bole;
+          return this.schedule(() => this.resolveBole(), Math.max(0, b.until - Date.now()));
+        }
+        case 'boleResult': return this.schedule(() => {
+          const max = Math.max(...this.scores);
+          if (this.bole.result === 'triche' && max >= this.limit) this.checkEnd();
+          else this.startHand();
+        }, DELAY.boleResult);
+        case 'handEnd': return this.schedule(() => this.checkEnd(), DELAY.handEnd);
+      }
+    }
+
+    /* ---------- ce que voit chaque joueur ---------- */
+    view(clientId) {
+      const me = this.seatOf(clientId);
+      const b = this.bole;
+      return {
+        id: this.id, name: this.name, limit: this.limit, phase: this.phase,
+        mySeat: me, host: this.hostSeat(),
+        seats: this.seats.map((s, j) => s && { name: s.name, bot: s.bot, connected: s.connected, cards: this.hands[j].length }),
+        hand: me >= 0 ? this.hands[me] : [],
+        legal: me >= 0 && this.phase === 'playing' && this.turn === me ? E.legalPlays(this.hands[me], this.trick) : [],
+        bids: this.bids, finalBids: this.finalBids, surmK: this.surmK, won: this.won,
+        trick: this.phase === 'trickEnd' ? this.lastTrick.cards : this.trick,
+        trickWinner: this.phase === 'trickEnd' ? this.lastTrick.winner : null,
+        tricksPlayed: this.tricksPlayed,
+        turn: this.turn, dealer: this.dealer, canBole: this.canBole() && me >= 0,
+        remaining: Math.max(0, this.deadline - Date.now()),
+        scores: this.scores, history: this.history, log: this.log.slice(-4),
+        tiebreak: this.tiebreak, ranking: this.ranking, handResult: this.handResult,
+        bole: b && {
+          seat: b.seat, hand: b.hand, votes: b.votes, result: b.result,
+          reason: b.result ? b.reason : null, penalty: b.penalty || null,
+          remaining: b.until ? Math.max(0, b.until - Date.now()) : DELAY.bole
+        }
+      };
+    }
+    summary() {
+      return {
+        id: this.id, name: this.name, limit: this.limit, phase: this.phase,
+        seats: this.seats.map(s => s && { name: s.name, bot: s.bot }),
+        humans: this.humans()
+      };
+    }
+  }
+
+  class Lobby {
+    constructor(onChange) { this.tables = [0, 1, 2, 3].map(i => new Table(i, onChange)); }
+    get(id) { return this.tables[id]; }
+    summary() { return this.tables.map(t => t.summary()); }
+    findClient(clientId) { return this.tables.find(t => t.reservedSeat(clientId) >= 0); }
+  }
+
+  /* Hub : relie des connexions (sockets ou démo locale) au salon. */
+  class Hub {
+    constructor(io) {
+      this.io = io; // { send(conn, event, data), broadcast(event, data) }
+      this.conns = new Map(); // conn -> {clientId, name, tableId}
+      this.lobby = new Lobby(t => this.push(t));
+    }
+    push(t) {
+      for (const [conn, c] of this.conns) if (c.tableId === t.id) this.io.send(conn, 'state', t.view(c.clientId));
+      this.io.broadcast('lobby', this.lobby.summary());
+    }
+    handle(conn, ev, d) {
+      d = d || {};
+      let c = this.conns.get(conn);
+      if (!c) { c = { clientId: null, name: '', tableId: null }; this.conns.set(conn, c); }
+      const t = c.tableId != null ? this.lobby.get(c.tableId) : null;
+      switch (ev) {
+        case 'hello': {
+          c.clientId = String(d.clientId || '').slice(0, 40);
+          c.name = clean(d.name) || 'Joueur';
+          this.io.send(conn, 'lobby', this.lobby.summary());
+          const back = this.lobby.findClient(c.clientId);
+          if (back && back.inGame()) { c.tableId = back.id; back.sit(c.clientId, c.name); }
+          else if (back && back.seatOf(c.clientId) >= 0) { c.tableId = back.id; this.push(back); }
+          break;
+        }
+        case 'rename': c.name = clean(d.name) || c.name; break;
+        case 'join': {
+          const nt = this.lobby.get(+d.tableId);
+          if (!nt || !c.clientId) return;
+          if (t && t !== nt) t.leave(c.clientId);
+          const r = nt.sit(c.clientId, c.name, d.seat);
+          if (r.ok) { c.tableId = nt.id; this.push(nt); } else this.io.send(conn, 'toast', r.error);
+          break;
+        }
+        case 'leave': {
+          if (t) t.leave(c.clientId);
+          c.tableId = null;
+          this.io.send(conn, 'state', null);
+          break;
+        }
+        case 'act': {
+          if (!t) return;
+          const r = t.act(c.clientId, d);
+          if (r && r.error) this.io.send(conn, 'toast', r.error);
+          break;
+        }
+      }
+    }
+    drop(conn) {
+      const c = this.conns.get(conn);
+      this.conns.delete(conn);
+      if (!c || c.tableId == null) return;
+      const still = [...this.conns.values()].some(x => x.clientId === c.clientId);
+      if (!still) this.lobby.get(c.tableId).disconnect(c.clientId);
+    }
+  }
+
+  return { Table, Lobby, Hub, DELAY };
+});
