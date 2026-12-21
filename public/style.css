@@ -51,7 +51,7 @@ code{font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--muted);overflow-wrap
 /* accueil & salon */
 .page{min-height:100%;padding-bottom:max(40px,env(safe-area-inset-bottom))}
 .wrap{max-width:980px;margin:0 auto;padding:0 var(--padx) 0 var(--pady)}
-.hero{position:relative;margin:22px 0 16px;border:1px solid #ffffff28;border-radius:25px;overflow:hidden;min-height:clamp(300px,52vh,440px);display:flex;align-items:flex-end;padding:clamp(22px,4vw,34px);background:linear-gradient(0deg,#000e 8%,#0006 55%,#0003),url(fond-as.svg) center 40%/cover no-repeat,#141414;box-shadow:var(--shadow)}
+.hero{position:relative;margin:22px 0 16px;border:1px solid #ffffff28;border-radius:25px;overflow:hidden;min-height:clamp(300px,52vh,440px);display:flex;align-items:flex-end;padding:clamp(22px,4vw,34px);background:linear-gradient(0deg,#000e 8%,#0006 55%,#0003),url(fond-as.jpg) center 35%/cover no-repeat,#141414;box-shadow:var(--shadow)}
 .hero.sm{min-height:clamp(200px,30vh,260px)}
 .hero h1{font-size:clamp(40px,8vw,66px);letter-spacing:-.05em;margin:12px 0 10px}
 .hero p{color:#ddd;font-size:14px;max-width:34em;line-height:1.7}
@@ -96,7 +96,7 @@ code{font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--muted);overflow-wrap
 .bar .t b{display:block;font:800 16px Manrope,sans-serif;letter-spacing:-.03em;white-space:nowrap}
 .bar .t span{font-size:9px;letter-spacing:.22em;text-transform:uppercase;color:#999}
 .board{position:relative;margin:12px var(--padx) 0 var(--pady);border-radius:26px;border:1px solid #ffffff22;background:#0d0d0d;overflow:hidden;isolation:isolate;box-shadow:var(--shadow),inset 0 0 80px #000}
-.board::before{content:"";position:absolute;inset:0;z-index:-1;background:url(fond-as.svg) center/cover no-repeat;opacity:.3;filter:grayscale(.2);-webkit-mask-image:radial-gradient(ellipse 70% 65% at 50% 50%,#000 30%,transparent 100%);mask-image:radial-gradient(ellipse 70% 65% at 50% 50%,#000 30%,transparent 100%)}
+.board::before{content:"";position:absolute;inset:0;z-index:-1;background:url(fond-as.jpg) center/cover no-repeat;opacity:.4;-webkit-mask-image:radial-gradient(ellipse 70% 65% at 50% 50%,#000 30%,transparent 100%);mask-image:radial-gradient(ellipse 70% 65% at 50% 50%,#000 30%,transparent 100%)}
 .board::after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% -10%,#ffffff12,transparent 60%)}
 .opp{position:absolute;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:end;background:#101010d9;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;padding:9px 11px;width:clamp(110px,30vw,180px);line-height:1.2;z-index:3;transition:box-shadow .3s,border-color .3s}
 .opp .lab{grid-column:1/-1;font-size:8.5px;letter-spacing:.22em}
@@ -122,7 +122,7 @@ code{font:12px/1.4 ui-monospace,Menlo,monospace;color:var(--muted);overflow-wrap
 .tc .card{width:var(--tch)}
 .at-b{transform:translate(0,42%)}.at-t{transform:translate(0,-42%)}.at-l{transform:translate(-80%,0) rotate(-7deg)}.at-r{transform:translate(80%,0) rotate(7deg)}
 .tc.in{animation:drop .3s cubic-bezier(.2,.9,.2,1)}
-.at-b.in{--dx:0;--dy:110px}.at-t.in{--dx:0;--dy:-110px}.at-l.in{--dx:-110px;--dy:0}.at-r.in{--dx:110px;--dy:0}
+.at-b.in{--dx:0;--dy:44px}.at-t.in{--dx:0;--dy:-44px}.at-l.in{--dx:-44px;--dy:0}.at-r.in{--dx:44px;--dy:0}
 @keyframes drop{from{opacity:0;translate:var(--dx) var(--dy)}to{opacity:1;translate:0 0}}
 .tc.best .card{box-shadow:0 0 0 2px #fff,0 0 30px #ffffff40,0 10px 22px rgba(0,0,0,.5)}
 .log{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-size:11px;color:#8a8a8a;padding:0 14px;z-index:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -162,9 +162,10 @@ label.sw input:checked+span::after{transform:translateX(18px);background:#101010
 .tabs button.r{color:#ff6b72}
 .tabs button.on{background:linear-gradient(135deg,#f4f4f4,#aaa);color:#101010;border:0;box-shadow:0 8px 25px #fff2}
 .tabs button.on.r{color:#c8101a}
-.hand{position:relative;height:calc(var(--ch)*1.38);touch-action:manipulation}
+.hand{position:relative;height:calc(var(--ch)*1.38);touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.hand .card{touch-action:manipulation}
+.hand .card img{pointer-events:none}
 .hand .card{position:absolute;left:0;bottom:2px;transform-origin:50% 100%;transition:transform .32s cubic-bezier(.2,.9,.2,1),filter .25s;cursor:pointer}
-.hand .card:active{transform:none}
 .hand .card.dim{filter:brightness(.42)}
 .hand .card.no{filter:brightness(.5) saturate(.5)}
 .hand .card.chosen{box-shadow:0 0 0 2px #fff,0 0 26px #ffffff40,0 12px 24px rgba(0,0,0,.5)}
@@ -269,3 +270,18 @@ tfoot td{font:800 15px Manrope,sans-serif;border-bottom:0}
 .feed .msgl{font-size:12.5px}
 @media (max-height:760px){.feed .msgl:nth-last-child(n+4){display:none}}
 .center .msg h3{font-size:clamp(18px,5.4vw,30px)}
+
+/* bouton pour ne plus entendre un joueur */
+.vdeaf{display:inline-grid;place-items:center;width:24px;height:24px;min-height:0;padding:0;margin-left:4px;border-radius:50%;border:1px solid var(--line);background:#ffffff0d;color:#ddd;vertical-align:-6px;flex:none}
+.vdeaf.off{color:#ff8a95;border-color:#ff8a9555;background:#ff4d5e14}
+.nexth{margin-top:10px;color:var(--muted);font-size:13px}
+/* compte à rebours lisible, chat au-dessous */
+.center .msg{min-width:0;max-width:100%}
+.center .msg h3{white-space:normal;overflow-wrap:break-word;font-size:clamp(17px,5vw,28px);line-height:1.12}
+.board.ph-confirm .center,.board.ph-bidding .center,.board.ph-surmontage .center{place-items:start center;padding-left:14px;padding-right:14px}
+.board.ph-confirm .feed .msgl:nth-last-child(n+3),.board.ph-bidding .feed .msgl:nth-last-child(n+3){display:none}
+.board.ph-confirm .feed,.board.ph-bidding .feed{bottom:28px}
+
+/* verser contre un joueur */
+.opp .verse{grid-column:1/-1;margin-top:6px;min-height:28px;padding:0 10px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;border-radius:10px;border:1px solid #ff4d5e55;background:#ff4d5e14;color:#ffb3bb}
+.opp .verse:active{transform:scale(.94)}

@@ -1,6 +1,6 @@
 /* Service worker : rend l'appli installable et garde les cartes en cache. */
-const CACHE = 'pique-v6';
-const CORE = ['/', '/style.css', '/app.js', '/cards.js', '/shared/engine.js', '/shared/table.js', '/fond-as.svg', '/icone.svg', '/manifest.webmanifest'];
+const CACHE = 'pique-v7';
+const CORE = ['/', '/style.css', '/app.js', '/cards.js', '/shared/engine.js', '/shared/table.js', '/fond-as.jpg', '/icone.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

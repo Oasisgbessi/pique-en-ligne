@@ -45,6 +45,12 @@
     try { soundFor(st, s); } catch (e) { /* son indisponible */ }
     if (!s && V.on) voiceLeave(true);
     st = s;
+    if (s && s.verse && s.verse.id !== lastVerseId) {
+      const v = s.verse, n = j => s.seats[j] ? s.seats[j].name : '?';
+      if (st && st.id === s.id && !v.found) toast(n(v.by) + ' a versé contre ' + n(v.target) + ' : rien à signaler, le jeu continue.');
+      lastVerseId = v.id;
+    }
+    if (s && !s.verse) lastVerseId = 0;
     if (s) {
       tEnd = performance.now() + s.remaining; tTotal = Math.max(1, s.remaining);
       if (s.bole && !s.bole.result) bEnd = performance.now() + s.bole.remaining;
@@ -94,7 +100,7 @@
       <div class="box"><div class="lab">Format</div><h3>Chacun pour soi</h3><p>Quatre joueurs, pas d'équipe. Le pique est l'atout et peut sortir dès le premier pli.</p></div>
       <div class="box"><div class="lab">Annonces</div><h3>Annonce et surmontage</h3><p>On annonce au moins 2 plis. S'il reste 4 plis ou plus en l'air sur 13, tout le monde monte d'un pli, jusqu'à ce qu'il en reste moins de 4.</p></div>
       <div class="box"><div class="lab">Jeu bolé</div><h3>7 cartes ou aucun pique</h3><p>Tu peux déclarer bolé. Tes cartes s'affichent, et si personne ne verse contre toi, on redistribue.</p></div>
-      <div class="box"><div class="lab">Triche</div><h3>Verser contre un tricheur</h3><p>Si un bolé est faux et qu'un joueur verse, le tricheur perd 10 fois son annonce (20 s'il n'a pas annoncé). Les autres prennent 10 fois la leur.</p></div>
+      <div class="box"><div class="lab">Triche</div><h3>Verser contre un tricheur</h3><p>Faux bolé dénoncé : le tricheur prend -20 et la main reprend. Renonce (ne pas fournir alors qu'on a la couleur) : si un joueur verse pendant la main, le tricheur perd 10 fois son annonce, les autres gagnent 10 fois la leur, et on redistribue. Personne ne verse : la triche passe. Verser à tort n'est pas pénalisé.</p></div>
       <div class="box"><div class="lab">Barème · annonce de 2</div><div class="scale">
         ${[[1, -20], [2, 22], [3, 23], [4, 24], [5, -20]].map(([t, p]) => `<div><span>${t} pli${t > 1 ? 's' : ''}</span><i class="${p < 0 ? 'n' : ''}" style="width:${Math.abs(p) / 24 * 100}%"></i><b>${p > 0 ? '+' : ''}${p}</b></div>`).join('')}
       </div></div>
@@ -153,6 +159,7 @@
   const handEl = document.createElement('div');
   handEl.id = 'hand'; handEl.className = 'hand';
 
+  let lastFk = null, lastVerseId = 0;
   const myPlay = () => st && st.phase === 'playing' && st.turn === st.mySeat;
   const forcedSuit = () => {
     if (!myPlay() || !st.trick.length) return null;
@@ -166,7 +173,7 @@
     const at = r => (me + r) % 4;
     const nm = j => s.seats[j] ? esc(s.seats[j].name) : '?';
     const inPlay = ['bidding', 'playing'].includes(s.phase);
-    const vmic = j => s.voice && s.voice[j] ? `<span class="vmic" data-vseat="${j}">${ic('mic', 12)}</span>` : '';
+    const vmic = j => s.voice && s.voice[j] ? `<span class="vmic" data-vseat="${j}">${ic('mic', 12)}</span>${j !== me && s.seats[j] ? `<button class="vdeaf ${isDeaf(j) ? 'off' : ''}" data-deaf="${j}" aria-label="${isDeaf(j) ? 'Réentendre' : 'Ne plus entendre'} ${nm(j)}" title="${isDeaf(j) ? 'Réentendre ce joueur' : 'Ne plus entendre ce joueur'}">${ic(isDeaf(j) ? 'mute' : 'sound', 12)}</button>` : ''}` : '';
     const bidOf = j => s.finalBids ? s.finalBids[j] : s.bids[j];
     const line = j => {
       const b = bidOf(j);
@@ -175,9 +182,11 @@
     };
 
     const f = forcedSuit();
-    if (f) selSuit = f;
+    const fk = f ? s.tricksPlayed + ':' + s.trick.length : null;
+    if (f && fk !== lastFk) { selSuit = f; chosen = null; }
+    lastFk = fk;
     if (selSuit && !s.hand.some(c => c[0] === selSuit)) selSuit = null;
-    if (chosen && (!s.hand.includes(chosen) || !myPlay() || !s.legal.includes(chosen))) chosen = null;
+    if (chosen && !s.hand.includes(chosen)) chosen = null;
 
     const seatLab = j => j === s.host ? 'Hôte' : (s.seats[j] && s.seats[j].bot ? 'Bot' : 'Joueur');
     const opp = j => {
@@ -188,6 +197,7 @@
         <div class="lab">${seatLab(j)}${j === s.dealer && s.phase !== 'waiting' ? ' · donne' : ''}</div>
         <div class="nmrow"><b>${nm(j)}</b>${vmic(j)}</div><span class="sc">${s.scores[j]}</span>
         <small>${line(j) || '&nbsp;'}</small>
+        ${s.canVerse ? `<button class="verse" data-verse="${j}" aria-label="Verser contre ${nm(j)}">Verser</button>` : ''}
         ${turn && !p.bot ? '<div class="tbar"><i></i></div>' : ''}</div>`;
     };
 
@@ -218,12 +228,12 @@
       acts.push(`<div class="bidgrid rebid"><span class="lab">Modifier mon annonce · actuelle ${cur}</span>${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(v => `<button data-rebid="${v}" class="${v === cur ? 'on' : ''}">${v}</button>`).join('')}</div>`);
     }
     if (myPlay()) {
-      acts.push(chosen ? `<button class="main" id="play">Jouer ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> ${f ? 'Tu dois fournir à ' + E.SUIT_NAMES[f] + '.' : 'Touche une carte pour la choisir.'}</span>`);
+      acts.push(chosen && s.legal.includes(chosen) ? `<button class="main" id="play">Jouer ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> Touche une carte, puis touche-la encore pour la jouer.</span>`);
     }
 
     const counts = { S: 0, H: 0, C: 0, D: 0 };
     s.hand.forEach(c => counts[c[0]]++);
-    const tabs = s.hand.length ? `<div class="tabs">${['S', 'H', 'C', 'D'].map(x => `<button class="${x === 'H' || x === 'D' ? 'r' : ''} ${selSuit === x ? 'on' : ''}" data-suit="${x}" aria-label="${E.SUIT_NAMES[x]}" ${!counts[x] || (f && f !== x) ? 'disabled' : ''}>${C.icon(x)}<span>${counts[x]}</span></button>`).join('')}</div>` : '';
+    const tabs = s.hand.length ? `<div class="tabs">${['S', 'H', 'C', 'D'].map(x => `<button class="${x === 'H' || x === 'D' ? 'r' : ''} ${selSuit === x ? 'on' : ''}" data-suit="${x}" aria-label="${E.SUIT_NAMES[x]}" ${!counts[x] ? 'disabled' : ''}>${C.icon(x)}<span>${counts[x]}</span></button>`).join('')}</div>` : '';
 
     const mine = me >= 0 && s.seats[me] ? `<div class="mine ${inPlay && s.turn === me ? 'turn' : ''}"><div><div class="lab">Toi${me === s.host ? ' · hôte' : ''}${me === s.dealer ? ' · donne' : ''}</div><b>${nm(me)}</b>${vmic(me)}<small>${line(me) || '&nbsp;'}</small></div><span class="sc">${s.scores[me]}</span></div>` : '';
 
@@ -231,7 +241,7 @@
       <header class="topbar bar"><button class="ghost" id="back">${backArmed ? 'Quitter ? Un bot jouera' : 'Salon'}</button>
         <div class="t"><b>${esc(s.name)}</b><span>Objectif ${s.limit} pts${s.tiebreak ? ' · départage' : ''}</span></div>
         <button class="ghost" id="sheet">Scores</button></header>
-      <section class="board">${[1, 2, 3].map(r => opp(at(r))).join('')}${mid}${s.phase !== 'waiting' ? `<div class="log">${esc(logTxt)}</div>` : ''}</section>
+      <section class="board ph-${s.phase}">${[1, 2, 3].map(r => opp(at(r))).join('')}${mid}${s.phase !== 'waiting' ? `<div class="log">${esc(logTxt)}</div>` : ''}</section>
       <section class="dock">
         <div class="me">${s.phase !== 'waiting' ? mine : ''}${s.canBole && s.phase !== 'bole' ? '<button class="bole" id="bole">Déclarer bolé</button>' : ''}${toolsHTML()}</div>
         ${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}
@@ -311,7 +321,8 @@
       const lift = c === chosen ? -ch * 0.12 : 0;
       e.style.transform = `translate(${p.x}px,${p.y + lift}px) scale(${p.sc})`;
       e.style.zIndex = p.z;
-      e.classList.toggle('dim', !!selSuit && c[0] !== selSuit);
+      if (c === chosen) e.style.zIndex = 200;
+      e.classList.toggle('dim', !!selSuit && c[0] !== selSuit && c !== chosen);
       e.classList.toggle('no', play && !legal.has(c) && !(selSuit && c[0] !== selSuit));
       e.classList.toggle('chosen', c === chosen);
     });
@@ -319,22 +330,37 @@
   const handObs = new ResizeObserver(layoutHand);
   handObs.observe(handEl);
 
+  /* 1er toucher : la carte est choisie. 2e toucher sur la même : elle est jouée. */
+  let sentCard = null, sentAt = 0;
   function tapCard(c) {
-    const f = forcedSuit();
-    if (selSuit && c[0] !== selSuit) {
-      if (f) return toast('Tu dois fournir à ' + E.SUIT_NAMES[f] + '.');
-      selSuit = c[0]; chosen = null; return renderTable();
+    if (!st || !st.hand.includes(c)) return;
+    if (chosen !== c) { chosen = c; return renderTable(); }
+    if (!myPlay()) return toast('Attends ton tour.');
+    if (!st.legal.includes(c)) {
+      const f = forcedSuit();
+      return toast(f ? 'Tu dois fournir à ' + E.SUIT_NAMES[f] + '.' : 'Tu dois fournir la couleur demandée.');
     }
-    selSuit = c[0];
-    if (!myPlay()) { chosen = null; return renderTable(); }
-    if (!st.legal.includes(c)) return toast('Tu dois fournir la couleur demandée.');
-    if (chosen === c) return playCard(c);
-    chosen = c; renderTable();
+    playCard(c);
   }
   function playCard(c) {
-    chosen = null;
+    const now = Date.now();
+    if (sentCard === c && now - sentAt < 2500) return;
+    sentCard = c; sentAt = now; chosen = null;
     act({ type: 'play', card: c });
   }
+  let press = null;
+  handEl.addEventListener('pointerdown', e => {
+    const b = e.target.closest('[data-card]');
+    press = b ? { c: b.dataset.card, x: e.clientX, y: e.clientY, id: e.pointerId } : null;
+  }, { passive: true });
+  handEl.addEventListener('pointerup', e => {
+    const p = press; press = null;
+    if (!p || p.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) return;
+    tapCard(p.c);
+  });
+  handEl.addEventListener('pointercancel', () => { press = null; });
+  handEl.addEventListener('contextmenu', e => e.preventDefault());
 
   /* ---------- fenêtres ---------- */
   function modal() {
@@ -347,8 +373,7 @@
       let body = '';
       if (b.result === 'accepte') body = `<p class="verdict">Personne n'a versé contre ${dn}. La main est annulée, on redistribue.</p>`;
       else if (b.result === 'valable') body = `<p class="verdict">L'arbitre a vérifié : le jeu est bien bolé (${esc(b.reason)}). Pas de pénalité, on redistribue.</p>`;
-      else if (b.result === 'triche') body = `<p class="verdict bad">Triche ! ${dn} n'avait pas de jeu bolé. ${dn} perd ${-b.penalty[b.seat]} points, les autres prennent leur annonce.</p>
-        <div class="votes">${b.penalty.map((p, j) => `<span class="${p < 0 ? 'd' : ''}">${nm(j)} ${p > 0 ? '+' : ''}${p}</span>`).join('')}</div>`;
+      else if (b.result === 'triche') body = `<p class="verdict bad">Triche ! ${dn} n'avait pas de jeu bolé : ${dn} prend -20. La main reprend là où elle en était.</p>`;
       else if (b.seat === me) body = `<p>Les autres examinent tes cartes. Si personne ne verse contre toi, on redistribue.</p><div class="tbar" style="margin-top:10px"><i class="bb"></i></div>`;
       else if (!b.votes[me]) body = `<p>Regarde bien ses cartes. Le jeu est-il vraiment bolé : 7 cartes d'une même famille, ou aucun pique ?</p>
         <div class="tbar" style="margin-top:10px"><i class="bb"></i></div>
@@ -358,6 +383,15 @@
       return `<div class="veil"><div class="modal"><div class="eyebrow">Arbitre · contrôle</div><h2>${dn} déclare le jeu bolé</h2>
         <div class="reveal">${sortAsc(b.hand).map(c => `<div class="card">${C.face(c)}</div>`).join('')}</div>${body}${votes}</div></div>`;
     }
+    if (s.phase === 'verseResult' && s.verse && s.verse.found) {
+      const v = s.verse, tn = nm(v.target);
+      const how = v.card[0] === 'S' ? 'a coupé à pique (' + E.cardName(v.card) + ')' : 'a joué ' + E.cardName(v.card);
+      return `<div class="veil"><div class="modal"><div class="eyebrow">Arbitre · renonce</div><h2>${nm(v.by)} verse contre ${tn}</h2>
+        <p class="verdict bad">Renonce ! ${tn} ${how} au pli ${v.trick} alors qu'il avait du ${E.SUIT_NAMES[v.lead]}.</p>
+        <p>${tn} perd 10 fois son annonce, chacun des autres gagne 10 fois la sienne. On redistribue.</p>
+        <div class="votes">${v.pts.map((p, j) => `<span class="${p < 0 ? 'd' : ''}">${nm(j)} ${p > 0 ? '+' : ''}${p}</span>`).join('')}</div>
+        <div class="tbar" style="margin-top:12px"><i></i></div></div></div>`;
+    }
     if (s.phase === 'handEnd' && s.handResult) {
       const h = s.handResult;
       return `<div class="veil"><div class="modal"><div class="eyebrow">Résultat</div><h2>Fin de la main</h2>${h.surm ? `<p>Surmontage de +${h.surm} sur cette main.</p>` : ''}
@@ -365,7 +399,7 @@
         ${[0, 1, 2, 3].map(j => `<tr><td>${nm(j)}</td><td>${h.bids[j]}</td><td>${h.won[j]}</td><td class="${h.pts[j] > 0 ? 'p' : 'n'}">${h.pts[j] > 0 ? '+' : ''}${h.pts[j]}</td><td>${s.scores[j]}</td></tr>`).join('')}
         </tbody></table></div>
         <div class="tbar" style="margin-top:12px"><i></i></div>
-        <div class="btns">${s.host === me ? '<button class="main" id="next">Main suivante</button>' : '<p>La main suivante démarre toute seule.</p>'}</div></div></div>`;
+        <p class="nexth">Main suivante dans un instant…</p></div></div>`;
     }
     if (s.phase === 'gameOver' && s.ranking) {
       const place = ['1er', '2e', '3e', '4e'];
@@ -383,7 +417,7 @@
     const cell = (p, extra) => `<td class="${p > 0 ? 'p' : 'n'}">${extra}${p > 0 ? '+' : ''}${p}</td>`;
     let n = 0;
     return `<div class="scroll"><table><thead><tr><th>Main</th>${[0, 1, 2, 3].map(j => `<th>${nm(j)}</th>`).join('')}</tr></thead><tbody>
-      ${s.history.map(h => `<tr><td>${h.type === 'triche' ? 'Triche' : ++n}</td>${h.pts.map((p, j) => cell(p, h.type === 'main' ? `<small>${h.bids[j]}/${h.won[j]}</small> ` : '')).join('')}</tr>`).join('')}
+      ${s.history.map(h => `<tr><td>${h.type === 'triche' ? 'Faux bolé' : h.type === 'renonce' ? 'Renonce' : ++n}</td>${h.pts.map((p, j) => cell(p, h.type === 'main' ? `<small>${h.bids[j]}/${h.won[j]}</small> ` : '')).join('')}</tr>`).join('')}
       </tbody><tfoot><tr><td>Total</td>${s.scores.map(x => `<td>${x}</td>`).join('')}</tr></tfoot></table></div>
       <p style="font-size:13px;margin-top:8px">Chaque case : annonce / plis faits, puis les points.</p>`;
   }
@@ -480,6 +514,20 @@
     V.stream.getAudioTracks().forEach(t => { t.enabled = !V.muted; });
     render();
   }
+  let deaf = new Set();
+  try { deaf = new Set(JSON.parse(store.get('pq_deaf') || '[]')); } catch (e) { /* rien */ }
+  const seatName = seat => st && st.seats[seat] ? st.seats[seat].name : '';
+  function isDeaf(seat) { return deaf.has(seatName(seat)); }
+  function applyDeaf() { V.peers.forEach((p, seat) => { if (p.audio) p.audio.muted = isDeaf(seat); }); }
+  function toggleDeaf(seat) {
+    const n = seatName(seat);
+    if (!n) return;
+    deaf.has(n) ? deaf.delete(n) : deaf.add(n);
+    store.set('pq_deaf', JSON.stringify([...deaf]));
+    applyDeaf();
+    toast(deaf.has(n) ? 'Tu n\'entends plus ' + n + '. Ses messages écrits restent visibles.' : 'Tu entends de nouveau ' + n + '.');
+    render();
+  }
   function dropPeer(seat) {
     const p = V.peers.get(seat);
     if (!p) return;
@@ -501,6 +549,7 @@
         document.body.appendChild(p.audio);
       }
       p.audio.srcObject = e.streams[0];
+      p.audio.muted = isDeaf(seat);
       p.audio.play().catch(() => toast('Touche l\'écran pour entendre le vocal.'));
       meter(seat, e.streams[0]);
     };
@@ -670,10 +719,10 @@
     if (d.invite != null) return invite(+d.invite);
     if (d.bid) return act({ type: 'bid', value: +d.bid });
     if (d.rebid) return act({ type: 'rebid', value: +d.rebid });
-    if (d.card) return tapCard(d.card);
+    if (d.card) return;
+    if (d.verse != null) return act({ type: 'verse', target: +d.verse });
+    if (d.deaf != null) return toggleDeaf(+d.deaf);
     if (d.suit) {
-      const f = forcedSuit();
-      if (f && d.suit !== f) return toast('Tu dois fournir à ' + E.SUIT_NAMES[f] + '.');
       selSuit = selSuit === d.suit ? null : d.suit; chosen = null;
       return renderTable();
     }

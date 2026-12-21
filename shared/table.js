@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'));
   else root.PiqueTable = factory(root.PiqueEngine);
 })(typeof self !== 'undefined' ? self : this, function (E) {
-  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 9000, boleBot: 1800, confirm: 5000 };
+  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 3000, boleBot: 1800, verse: 5000, botVerse: 1400, confirm: 5000 };
   const BOT_NAMES = ['Kodjo', 'Afi', 'Sènan', 'Yao', 'Ablavi', 'Dossou', 'Koffi', 'Mawuena', 'Rachida', 'Fifamè'];
   const TABLE_NAMES = ['Table Cotonou', 'Table Calavi', 'Table Lokossa', 'Table Ouidah'];
 
@@ -52,6 +52,9 @@
       this.clearHand();
     }
     clearHand() {
+      this.renonces = [];
+      this.verse = null;
+      this.botVerse = null;
       this.hands = [[], [], [], []];
       this.bids = [null, null, null, null];
       this.finalBids = null;
@@ -129,6 +132,7 @@
         case 'play': return this.doPlay(i, a.card);
         case 'bole': return this.doBole(i);
         case 'vote': return this.doVote(i, a.value);
+        case 'verse': return this.doVerse(i, a.target);
         case 'next': {
           if (!host || this.phase !== 'handEnd') return { error: 'Impossible maintenant.' };
           clearTimeout(this.timer); this.checkEnd(); break;
@@ -198,7 +202,16 @@
       if (this.phase !== 'playing' || this.turn !== i) return { error: 'Ce n\'est pas ton tour.' };
       const h = this.hands[i];
       if (!h.includes(card)) return { error: 'Carte introuvable.' };
-      if (!E.legalPlays(h, this.trick).includes(card)) return { error: 'Tu dois fournir la couleur demandée.' };
+      if (this.trick.length) {
+        const lead = E.suitOf(this.trick[0].card);
+        if (E.suitOf(card) !== lead && h.some(c => E.suitOf(c) === lead))
+          this.renonces.push({ seat: i, trick: this.tricksPlayed + 1, lead, card });
+      }
+      /* preuve visible : il rejoue une couleur à laquelle il a renoncé */
+      if (this.renonces.some(r => r.seat === i && r.lead === E.suitOf(card) && r.card !== card)) {
+        const bots = [0, 1, 2, 3].filter(j => j !== i && this.seats[j].bot && Math.random() < 0.6);
+        if (bots.length && !this.botVerse) this.botVerse = { by: bots[0], target: i };
+      }
       this.hands[i] = h.filter(c => c !== card);
       this.trick.push({ seat: i, card });
       this.botBole = null;
@@ -210,6 +223,29 @@
         this.turn = w;
         this.phase = 'trickEnd';
       }
+      this.changed();
+      return { ok: true };
+    }
+
+    doVerse(i, target) {
+      target = +target;
+      if (!['playing', 'trickEnd'].includes(this.phase)) return { error: 'On ne peut verser que pendant le jeu.' };
+      if (!(target >= 0 && target < 4) || target === i || !this.seats[target]) return { error: 'Choisis un autre joueur.' };
+      const r = this.renonces.find(x => x.seat === target);
+      const id = (this.verse ? this.verse.id : 0) + 1;
+      if (!r) {
+        this.verse = { id, by: i, target, found: false };
+        this.say(this.nameOf(i) + ' verse contre ' + this.nameOf(target) + ' : rien à signaler, le jeu continue.');
+        this.changed();
+        return { ok: true };
+      }
+      const pts = [0, 1, 2, 3].map(j => (j === target ? -10 : 10) * this.finalBids[j]);
+      pts.forEach((p, j) => { this.scores[j] += p; });
+      this.history.push({ type: 'renonce', cheater: target, pts });
+      this.verse = { id, by: i, target, found: true, trick: r.trick, lead: r.lead, card: r.card, pts };
+      this.say('Renonce ! ' + this.nameOf(target) + ' a joué ' + E.cardName(r.card) + ' au pli ' + r.trick + ' alors qu\'il avait du ' + E.SUIT_NAMES[r.lead] + '.');
+      this.botVerse = null;
+      this.phase = 'verseResult';
       this.changed();
       return { ok: true };
     }
@@ -250,16 +286,11 @@
         this.say('L\'arbitre vérifie : bolé valable (' + reason + '). On redistribue.');
       } else {
         b.result = 'triche';
-        const bidOf = j => (this.finalBids ? this.finalBids[j] : this.bids[j]);
-        const pts = [0, 1, 2, 3].map(j => {
-          const n = bidOf(j);
-          const p = n != null ? 10 * n : 20;
-          return j === b.seat ? -p : p;
-        });
-        pts.forEach((p, j) => { this.scores[j] += p; });
+        const pts = [0, 1, 2, 3].map(j => (j === b.seat ? -20 : 0));
+        this.scores[b.seat] -= 20;
         b.penalty = pts;
         this.history.push({ type: 'triche', cheater: b.seat, pts });
-        this.say('Triche ! ' + this.nameOf(b.seat) + ' perd ' + (-pts[b.seat]) + ' points, les autres prennent leurs annonces.');
+        this.say('Triche ! ' + this.nameOf(b.seat) + ' n\'avait pas de jeu bolé : -20. La main reprend.');
       }
       this.phase = 'boleResult';
     }
@@ -296,6 +327,10 @@
       if (this.inGame() && this.humans() === 0) return this.schedule(() => this.toWaiting(), 180000);
       const rnd = () => DELAY.botMin + Math.random() * (DELAY.botMax - DELAY.botMin);
       const isBot = j => this.seats[j] && this.seats[j].bot;
+      if (this.botVerse && ['playing', 'trickEnd'].includes(this.phase)) {
+        const v = this.botVerse;
+        return this.schedule(() => { this.botVerse = null; this.doVerse(v.by, v.target); }, DELAY.botVerse);
+      }
       switch (this.phase) {
         case 'bidding': {
           if (this.botBole != null) { const j = this.botBole; return this.schedule(() => { if (this.canBole() && !this.bole) this.doBole(j); this.botBole = null; }, DELAY.boleBot); }
@@ -329,10 +364,10 @@
           return this.schedule(() => this.resolveBole(), Math.max(0, b.until - Date.now()));
         }
         case 'boleResult': return this.schedule(() => {
-          const max = Math.max(...this.scores);
-          if (this.bole.result === 'triche' && max >= this.limit) this.checkEnd();
+          if (this.bole.result === 'triche') { this.phase = this.bole.back; this.bole = null; }
           else this.startHand();
         }, DELAY.boleResult);
+        case 'verseResult': return this.schedule(() => this.checkEnd(), DELAY.verse);
         case 'handEnd': return this.schedule(() => this.checkEnd(), DELAY.handEnd);
       }
     }
@@ -346,7 +381,7 @@
         mySeat: me, host: this.hostSeat(),
         seats: this.seats.map((s, j) => s && { name: s.name, bot: s.bot, connected: s.connected, cards: this.hands[j].length }),
         hand: me >= 0 ? this.hands[me] : [],
-        legal: me >= 0 && this.phase === 'playing' && this.turn === me ? E.legalPlays(this.hands[me], this.trick) : [],
+        legal: me >= 0 && this.phase === 'playing' && this.turn === me ? this.hands[me].slice() : [],
         bids: this.bids, finalBids: this.finalBids, surmK: this.surmK, won: this.won,
         trick: this.phase === 'trickEnd' ? this.lastTrick.cards : this.trick,
         trickWinner: this.phase === 'trickEnd' ? this.lastTrick.winner : null,
@@ -358,6 +393,7 @@
         remaining: Math.max(0, this.deadline - Date.now()),
         scores: this.scores, history: this.history, log: this.log.slice(-4),
         tiebreak: this.tiebreak, ranking: this.ranking, handResult: this.handResult,
+        verse: this.verse, canVerse: me >= 0 && ['playing', 'trickEnd'].includes(this.phase),
         bole: b && {
           seat: b.seat, hand: b.hand, votes: b.votes, result: b.result,
           reason: b.result ? b.reason : null, penalty: b.penalty || null,

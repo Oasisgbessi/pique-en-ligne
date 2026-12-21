@@ -16,6 +16,6 @@ const out = path.join(root, 'demo');
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, 'cartes'), { recursive: true });
 fs.writeFileSync(path.join(out, 'index.html'), html);
-fs.copyFileSync(path.join(root, 'public/fond-as.svg'), path.join(out, 'fond-as.svg'));
+fs.copyFileSync(path.join(root, 'public/fond-as.jpg'), path.join(out, 'fond-as.jpg'));
 for (const f of fs.readdirSync(path.join(root, 'public/cartes'))) if (f.endsWith('.svg')) fs.copyFileSync(path.join(root, 'public/cartes', f), path.join(out, 'cartes', f));
 console.log('demo/ prêt');
