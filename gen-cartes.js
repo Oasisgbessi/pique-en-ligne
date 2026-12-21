@@ -35,10 +35,10 @@ function base(inner) {
 <rect x="1.5" y="1.5" width="237" height="333" rx="15" fill="${BG}" stroke="${EDGE}" stroke-width="3"/>
 ${bus()}${inner}</svg>`;
 }
-const LAB = { 11: 'V', 12: 'D', 13: 'R', 14: 'A' };
+const LAB = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
 function corner(s, r) {
   const t = LAB[r] || String(r);
-  const g = `<text x="33" y="54" text-anchor="middle" font-family="'Arial Narrow',Arial,Helvetica,sans-serif" font-weight="700" font-size="${t.length > 1 ? 39 : 46}" letter-spacing="${t.length > 1 ? -3 : 0}" fill="${col(s)}">${t}</text>${pip(s, 33, 79, 1.2)}`;
+  const g = `<text x="33" y="54" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-weight="700" font-size="${t.length > 1 ? 38 : 46}" letter-spacing="${t.length > 1 ? -4 : 0}" fill="${col(s)}">${t}</text>${pip(s, 33, 79, 1.2)}`;
   return `<g>${g}</g><g transform="rotate(180 120 168)">${g}</g>`;
 }
 
@@ -88,7 +88,7 @@ function chip(s, r) {
 <path d="M${120 - 11} ${y0}a11 11 0 0 0 22 0" fill="${BG}" opacity=".9"/>
 <circle cx="${x0 + 14}" cy="${y0 + 22}" r="4" fill="${BG}" opacity=".55"/>
 <rect x="${x0 + 8}" y="${y0 + 8}" width="${w - 16}" height="${h - 16}" rx="4" fill="none" stroke="${BG}" stroke-width="1.2" opacity=".35"/>
-<text x="120" y="${y0 + 98}" text-anchor="middle" font-family="'Arial Narrow',Arial,Helvetica,sans-serif" font-weight="700" font-size="64" fill="${BG}">${letter}</text>
+<text x="120" y="${y0 + 98}" text-anchor="middle" font-family="Georgia,'Times New Roman',serif" font-weight="700" font-size="64" fill="${BG}">${letter}</text>
 <path d="${P[s]}" fill="${BG}" transform="translate(120 ${y0 + 120}) scale(1.05)"/>
 <text x="120" y="${y0 + h - 6}" text-anchor="middle" font-family="'Courier New',monospace" font-size="9" fill="${BG}" opacity=".6">PQ-${r}${s}</text>`;
   return base(d.map(p => tr(p, GREEN)).join('') + vv + tb + pins + body + corner(s, r));

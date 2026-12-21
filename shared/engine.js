@@ -6,7 +6,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   const SUITS = ['S', 'H', 'D', 'C'];
   const SUIT_NAMES = { S: 'pique', H: 'cœur', D: 'carreau', C: 'trèfle' };
-  const RANK_NAMES = { 11: 'V', 12: 'D', 13: 'R', 14: 'A' };
+  const RANK_NAMES = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
   const SUIT_ORDER = { S: 0, H: 1, C: 2, D: 3 };
   const MIN_BID = 2;
   const MAX_BID = 13;
