@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'));
   else root.PiqueTable = factory(root.PiqueEngine);
 })(typeof self !== 'undefined' ? self : this, function (E) {
-  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 3000, boleBot: 1800, verse: 5000, botVerse: 1400, confirm: 5000, queue: 600 };
+  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 3000, boleBot: 1800, verse: 5000, botVerse: 1400, confirm: 5000, abattre: 25000, abattreBot: 900, abattreResult: 2500 };
   const BOT_NAMES = ['Kodjo', 'Afi', 'Sènan', 'Yao', 'Ablavi', 'Dossou', 'Koffi', 'Mawuena', 'Rachida', 'Fifamè'];
   const TABLE_NAMES = ['Cotonou', 'Calavi', 'Lokossa', 'Ouidah', 'Porto-Novo', 'Parakou', 'Abomey', 'Bohicon', 'Natitingou', 'Djougou', 'Kandi', 'Grand-Popo', 'Ganvié'].map(n => 'Table ' + n);
   const TABLE_COUNT = TABLE_NAMES.length;
@@ -61,7 +61,7 @@
     clearHand() {
       this.renonces = [];
       this.played = [];
-      this.queues = [[], [], [], []];
+      this.ab = null;
       if (!this.notes) { this.notes = [null, null, null, null]; this.noteSeq = 0; }
       this.verse = null;
       this.botVerse = null;
@@ -103,7 +103,6 @@
       const s = this.seats[i];
       if (this.inGame() || this.tour) {
         s.bot = true; s.connected = false;
-        if (this.queues) this.queues[i] = [];
         if (!this.tour && this.humans() === 0) { this.say(s.name + (lost ? ' a perdu la connexion' : ' a quitté') + ' : plus aucun joueur à table, la partie est fermée.'); this.toWaiting(); this.changed(); return; }
         if (this.inGame()) this.say(s.name + (lost ? ' a perdu la connexion.' : ' est parti, un bot joue sa main.'));
       }
@@ -148,15 +147,8 @@
         case 'bid': return this.doBid(i, a.value);
         case 'rebid': return this.doRebid(i, a.value);
         case 'play': return this.doPlay(i, a.card);
-        case 'queue': {
-          const h = this.hands[i] || [];
-          const list = [...new Set(Array.isArray(a.cards) ? a.cards.map(String) : [])].filter(c => h.includes(c)).slice(0, 13);
-          const leading = (this.phase === 'playing' && this.turn === i && this.trick.length === 0) || (this.phase === 'trickEnd' && this.lastTrick && this.lastTrick.winner === i);
-          if (list.length && !leading) return { error: 'Tu ne peux abattre tes cartes que lorsque c\'est à toi d\'entamer.' };
-          this.queues[i] = list;
-          if (list.length) this.say(this.nameOf(i) + ' abat ' + list.length + ' carte' + (list.length > 1 ? 's' : '') + '.');
-          break;
-        }
+        case 'abattre': return this.doAbattre(i, a.cards);
+        case 'abReply': return this.doAbReply(i, a.cards);
         case 'bole': return this.doBole(i);
         case 'vote': return this.doVote(i, a.value);
         case 'verse': return this.doVerse(i, a.target);
@@ -239,14 +231,7 @@
       if (this.phase !== 'playing' || this.turn !== i) return { error: 'Ce n\'est pas ton tour.' };
       const h = this.hands[i];
       if (!h.includes(card)) return { error: 'Carte introuvable.' };
-      if (!auto && this.queues[i].length) this.queues[i] = [];
-      const fault = E.faultOf(h, this.trick, card);
-      if (fault) this.renonces.push(Object.assign({ seat: i, trick: this.tricksPlayed + 1, card }, fault));
-      /* preuve visible : il rejoue une couleur à laquelle il a renoncé, ou montre un pique plus fort qu'il n'a pas mis */
-      if (this.renonces.some(r => r.seat === i && r.card !== card && (r.kind === 'surm' ? E.suitOf(card) === 'S' && E.rankOf(card) > r.top : r.lead === E.suitOf(card)))) {
-        const bots = [0, 1, 2, 3].filter(j => j !== i && this.seats[j].bot && Math.random() < 0.6);
-        if (bots.length && !this.botVerse) this.botVerse = { by: bots[0], target: i };
-      }
+      this.noteFault(i, h, this.trick, card, this.tricksPlayed + 1);
       this.hands[i] = h.filter(c => c !== card);
       this.trick.push({ seat: i, card });
       this.played.push({ seat: i, card });
@@ -258,15 +243,96 @@
         this.lastTrick = { cards: this.trick.slice(), winner: w };
         this.turn = w;
         this.phase = 'trickEnd';
-        this.queues.forEach((q, j) => { if (j !== w && q.length) { this.queues[j] = []; this.note(j, 'Série interrompue : ' + this.nameOf(w) + ' a pris le pli.'); } });
       }
       this.changed();
       return { ok: true };
     }
 
+    /* faute (renonce, pique non surmonté) notée en secret, et preuve visible pour les bots */
+    noteFault(i, hand, trick, card, trickNo) {
+      const fault = E.faultOf(hand, trick, card);
+      if (fault) this.renonces.push(Object.assign({ seat: i, trick: trickNo, card }, fault));
+      if (this.renonces.some(r => r.seat === i && r.card !== card && (r.kind === 'surm' ? E.suitOf(card) === 'S' && E.rankOf(card) > r.top : r.lead === E.suitOf(card)))) {
+        const bots = [0, 1, 2, 3].filter(j => j !== i && this.seats[j].bot && Math.random() < 0.6);
+        if (bots.length && !this.botVerse) this.botVerse = { by: bots[0], target: i };
+      }
+    }
+
+    /* ---------- abattre : plusieurs entames posées d'un coup ---------- */
+    doAbattre(i, cards) {
+      if (this.phase !== 'playing' || this.turn !== i || this.trick.length) return { error: 'Tu ne peux abattre que lorsque c\'est à toi d\'entamer.' };
+      const h = this.hands[i];
+      const list = [...new Set(Array.isArray(cards) ? cards.map(String) : [])].filter(c => h.includes(c));
+      if (list.length < 2) return { error: 'Choisis au moins 2 cartes à abattre.' };
+      this.hands[i] = h.filter(c => !list.includes(c));
+      this.ab = { seat: i, cards: list, replies: {}, until: Date.now() + DELAY.abattre, result: null };
+      this.phase = 'abattre';
+      this.botBole = null;
+      this.say(this.nameOf(i) + ' abat ' + list.length + ' cartes : chacun répond avec ' + list.length + ' cartes.');
+      this.changed();
+      return { ok: true };
+    }
+    abOrder() { const L = this.ab.seat; return [1, 2, 3].map(k => (L + k) % 4); }
+    /* réponse auto : la plus petite carte conforme pour chaque carte abattue (ou le choix du bot) */
+    abAuto(j, smart) {
+      const hand = this.hands[j].slice(), out = [];
+      this.ab.cards.forEach(lead => {
+        const trick = [{ seat: this.ab.seat, card: lead }];
+        let c;
+        if (smart) c = E.botPlay(hand, trick, this.finalBids[j], this.won[j], this.botCtx(j));
+        if (!c || !hand.includes(c)) {
+          const legal = E.legalPlays(hand, trick).sort((a, b) => (E.suitOf(a) === 'S') - (E.suitOf(b) === 'S') || E.rankOf(a) - E.rankOf(b));
+          c = legal[0] || hand[0];
+        }
+        out.push(c); hand.splice(hand.indexOf(c), 1);
+      });
+      return out;
+    }
+    doAbReply(i, cards) {
+      const ab = this.ab;
+      if (this.phase !== 'abattre' || !ab || i === ab.seat) return { error: 'Rien à répondre pour l\'instant.' };
+      if (ab.replies[i]) return { error: 'Tu as déjà répondu.' };
+      const list = Array.isArray(cards) ? cards.map(String) : [];
+      const h = this.hands[i];
+      if (list.length !== ab.cards.length || new Set(list).size !== list.length || !list.every(c => h.includes(c))) return { error: 'Choisis une carte pour chaque carte abattue.' };
+      ab.replies[i] = list;
+      this.changed();
+      return { ok: true };
+    }
+    resolveAbattre() {
+      const ab = this.ab, L = ab.seat, order = this.abOrder();
+      order.forEach(j => { if (!ab.replies[j]) ab.replies[j] = this.abAuto(j, this.seats[j].bot); });
+      const sim = [0, 1, 2, 3].map(j => this.hands[j].slice());
+      const res = [];
+      ab.cards.forEach((lead, k) => {
+        const trick = [{ seat: L, card: lead }];
+        this.played.push({ seat: L, card: lead });
+        order.forEach(j => {
+          const c = ab.replies[j][k];
+          this.noteFault(j, sim[j], trick, c, this.tricksPlayed + 1 + k);
+          sim[j].splice(sim[j].indexOf(c), 1);
+          trick.push({ seat: j, card: c });
+          this.played.push({ seat: j, card: c });
+        });
+        const w = E.trickWinner(trick);
+        this.won[w]++;
+        const best = trick.find(t => t.seat === w).card;
+        res.push({ cards: trick, winner: w, best });
+        this.lastTrick = { cards: trick, winner: w };
+      });
+      order.forEach(j => { this.hands[j] = sim[j]; });
+      this.tricksPlayed += ab.cards.length;
+      this.turn = res[res.length - 1].winner;
+      const lost = res.map((r, k) => ({ r, k })).filter(x => x.r.winner !== L);
+      ab.result = res;
+      this.say(!lost.length ? this.nameOf(L) + ' ramasse ' + res.length + ' plis.'
+        : lost.map(x => this.nameOf(x.r.winner) + ' prend le ' + (x.k + 1) + (x.k ? 'e' : 'er') + ' pli avec ' + E.cardName(x.r.best)).join(', ') + '.');
+      this.phase = 'abattreResult';
+    }
+
     doVerse(i, target) {
       target = +target;
-      if (!['playing', 'trickEnd'].includes(this.phase)) return { error: 'On ne peut verser que pendant le jeu.' };
+      if (!['playing', 'trickEnd', 'abattreResult'].includes(this.phase)) return { error: 'On ne peut verser que pendant le jeu.' };
       if (!(target >= 0 && target < 4) || target === i || !this.seats[target]) return { error: 'Choisis un autre joueur.' };
       const r = this.renonces.find(x => x.seat === target);
       const id = (this.verse ? this.verse.id : 0) + 1;
@@ -376,7 +442,7 @@
       if (!this.tour && this.inGame() && this.humans() === 0) return this.schedule(() => this.toWaiting(), 60000);
       const rnd = () => DELAY.botMin + Math.random() * (DELAY.botMax - DELAY.botMin);
       const isBot = j => this.seats[j] && this.seats[j].bot;
-      if (this.botVerse && ['playing', 'trickEnd'].includes(this.phase)) {
+      if (this.botVerse && ['playing', 'trickEnd', 'abattreResult'].includes(this.phase)) {
         const v = this.botVerse;
         return this.schedule(() => { this.botVerse = null; this.doVerse(v.by, v.target); }, DELAY.botVerse);
       }
@@ -394,21 +460,23 @@
         case 'surmontage': return this.schedule(() => { this.phase = 'playing'; }, DELAY.surm);
         case 'playing': {
           const j = this.turn;
-          const q = this.queues[j];
-          if (!isBot(j) && q && q.length && this.trick.length) { /* la série ne joue qu'en entame */ }
-          else if (!isBot(j) && q && q.length) {
-            while (q.length && !this.hands[j].includes(q[0])) q.shift();
-            if (q.length) {
-              const c = q[0];
-              if (E.legalPlays(this.hands[j], this.trick).includes(c)) return this.schedule(() => { q.shift(); this.doPlay(j, c, true); }, DELAY.queue);
-              const f = E.faultOf(this.hands[j], this.trick, c);
-              this.queues[j] = [];
-              this.note(j, f && f.kind === 'surm' ? 'File annulée : il faut surmonter à pique.' : 'File annulée : il faut fournir à ' + E.SUIT_NAMES[E.suitOf(this.trick[0].card)] + '.');
-            }
-          }
           const move = () => this.doPlay(j, E.botPlay(this.hands[j], this.trick, this.finalBids[j], this.won[j], this.botCtx(j)));
           return this.schedule(move, isBot(j) ? rnd() : DELAY.turn);
         }
+        case 'abattre': {
+          const ab = this.ab;
+          const pending = this.abOrder().filter(j => !ab.replies[j]);
+          const bot = pending.find(isBot);
+          if (bot != null) return this.schedule(() => { ab.replies[bot] = this.abAuto(bot, true); }, DELAY.abattreBot);
+          if (!pending.length) return this.schedule(() => this.resolveAbattre(), 300);
+          return this.schedule(() => this.resolveAbattre(), Math.max(0, ab.until - Date.now()));
+        }
+        case 'abattreResult': return this.schedule(() => {
+          this.ab = null;
+          this.trick = [];
+          if (this.tricksPlayed >= 13) this.endHand();
+          else this.phase = 'playing';
+        }, DELAY.abattreResult);
         case 'trickEnd': return this.schedule(() => {
           this.trick = [];
           this.tricksPlayed++;
@@ -481,12 +549,19 @@
         canRebid: me >= 0 && this.canRebid() && this.bids[me] != null,
         surmLocked: !!this.surmLocked, rebidMin: me >= 0 && this.surmLocked && this.finalBids ? this.finalBids[me] : 2,
         chat: this.chat.slice(-30),
-        myQueue: me >= 0 && this.queues ? this.queues[me] : [], note: me >= 0 && this.notes ? this.notes[me] : null,
+        note: me >= 0 && this.notes ? this.notes[me] : null,
         voice: this.seats.map(s => !!(s && !s.bot && this.voice.has(s.clientId))),
         remaining: Math.max(0, this.deadline - Date.now()),
         scores: this.scores, history: this.history, log: this.log.slice(-4),
         tiebreak: this.tiebreak, ranking: this.ranking, handResult: this.handResult,
-        verse: this.verse, canVerse: me >= 0 && ['playing', 'trickEnd'].includes(this.phase),
+        verse: this.verse, canVerse: me >= 0 && ['playing', 'trickEnd', 'abattreResult'].includes(this.phase),
+        canAbattre: me >= 0 && this.phase === 'playing' && this.turn === me && !this.trick.length && this.hands[me].length >= 2,
+        ab: this.ab && {
+          seat: this.ab.seat, cards: this.ab.cards, done: Object.keys(this.ab.replies).map(Number),
+          mine: me >= 0 && this.ab.replies[me] ? this.ab.replies[me] : null,
+          remaining: Math.max(0, this.ab.until - Date.now()),
+          result: this.ab.result, replies: this.ab.result ? this.ab.replies : null
+        },
         bole: b && {
           seat: b.seat, hand: b.hand, votes: b.votes, result: b.result,
           reason: b.result ? b.reason : null, penalty: b.penalty || null,

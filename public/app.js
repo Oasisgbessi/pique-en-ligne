@@ -15,7 +15,7 @@
   let auth = null, authStep = 'login', authName = '', authBusy = false, authErr = '', kicked = null, board = null;
   let token = store.get('pq_tok');
   if (ONLINE) name = '';
-  let lastNote = null, qmode = false, qsel = [];
+  let lastNote = null, qmode = false, qsel = [], qArm = 0, abPick = [], abSlot = 0, abKey = null;
   let lobby = [], st = null, tEnd = 0, tTotal = 1, bEnd = 0, prevTrick = 0;
   let sheet = false, backArmed = false, hello = false, iosHelp = false, installEvt = null;
   let selSuit = null, chosen = null, preloaded = false;
@@ -361,7 +361,11 @@
     if (selSuit && !s.hand.some(c => c[0] === selSuit)) selSuit = null;
     if (chosen && !s.hand.includes(chosen)) chosen = null;
     qsel = qsel.filter(c => s.hand.includes(c));
-    if (qmode && !['playing', 'trickEnd'].includes(s.phase)) { qmode = false; qsel = []; }
+    if (qmode && !s.canAbattre) { qmode = false; qsel = []; qArm = 0; }
+    const ab = s.ab, abResp = ab && s.phase === 'abattre' && me >= 0 && me !== ab.seat && !ab.mine;
+    const k = ab ? ab.seat + ':' + ab.cards.join(',') : null;
+    if (k !== abKey) { abKey = k; abPick = ab ? ab.cards.map(() => null) : []; abSlot = 0; chosen = null; }
+    abPick = abPick.map(c => (c && s.hand.includes(c) ? c : null));
 
     const seatLab = j => j === s.host && !s.tour ? 'Hôte' : (s.seats[j] && s.seats[j].bot ? 'Bot' : 'Joueur');
     const opp = j => {
@@ -391,6 +395,19 @@
       if (!s.trick.length) prevTrick = 0;
       mid = `<div class="trick">${s.trick.map((t, i) => `<div class="tc at-${P[rel(t.seat)]} ${i >= prevTrick ? 'in' : ''} ${s.trickWinner === t.seat ? 'best' : ''}"><div class="card">${C.face(t.card)}</div></div>`).join('')}</div>`;
       prevTrick = s.trick.length;
+    } else if (ab && (s.phase === 'abattre' || s.phase === 'abattreResult')) {
+      const res = s.phase === 'abattreResult' && ab.result;
+      const cols = ab.cards.map((c, k) => {
+        if (res) {
+          const r = ab.result[k];
+          return `<div class="abcol"><div class="lab">Pli ${k + 1}</div>${r.cards.map(t => `<div class="abmini ${t.seat === r.winner ? 'best' : ''}"><div class="card">${C.face(t.card)}</div><span>${nm(t.seat)}</span></div>`).join('')}</div>`;
+        }
+        const pick = abResp ? abPick[k] : (ab.mine ? ab.mine[k] : null);
+        return `<div class="abcol"><div class="lab">Pli ${k + 1}</div><div class="card">${C.face(c)}</div>${abResp || ab.mine ? `<button class="abslot ${abResp && abSlot === k ? 'on' : ''} ${pick ? 'full' : ''}" data-abslot="${k}" ${abResp ? '' : 'disabled'} aria-label="Ma réponse au pli ${k + 1}">${pick ? `<span class="card">${C.face(pick)}</span>` : '<span>+</span>'}</button>` : ''}</div>`;
+      }).join('');
+      const head = res ? `<div class="eyebrow">Abattage de ${nm(ab.seat)} · résultat</div>`
+        : `<div class="eyebrow">${nm(ab.seat)} abat ${ab.cards.length} cartes</div><p>${abResp ? 'Touche une case, puis la carte de ta main qui y répond.' : me === ab.seat ? 'Les autres répondent…' : 'Réponse envoyée, en attente des autres…'} (${ab.done.length}/3)</p>${res ? '' : '<div class="tbar"><i class="abbar"></i></div>'}`;
+      mid = `<div class="abwrap">${head}<div class="abrow">${cols}</div></div>`;
     } else if (s.phase === 'gameOver') mid = `<div class="center"><div class="msg"><div class="eyebrow">Fin</div><h3>Partie terminée</h3></div></div>`;
 
     const logTxt = (['playing', 'trickEnd'].includes(s.phase) ? 'Pli ' + Math.min(13, s.tricksPlayed + 1) + ' sur 13 · ' : '') + (s.log[s.log.length - 1] || '');
@@ -404,12 +421,18 @@
     }
     const playing = ['playing', 'trickEnd'].includes(s.phase) && me >= 0;
     const myLead = me >= 0 && ((s.phase === 'playing' && s.turn === me && !s.trick.length) || (s.phase === 'trickEnd' && s.trickWinner === me));
-    if (qmode && playing) {
-      acts.push(`<span class="say"><i>Abattre :</i> choisis tes cartes dans l'ordre${qsel.length ? ' (' + qsel.length + ')' : ''} : elles partiront une par une à chaque pli que tu entames.</span><button class="main" id="q-ok" ${qsel.length ? '' : 'disabled'}>Abattre</button><button id="q-cancel">Annuler</button>`);
+    if (abResp) {
+      const full = abPick.every(Boolean);
+      acts.push(`<button class="main big" id="ab-ok" ${full ? '' : 'disabled'}>${full ? 'Valider mes ' + abPick.length + ' cartes' : 'Encore ' + abPick.filter(x => !x).length + ' carte' + (abPick.filter(x => !x).length > 1 ? 's' : '') + ' à choisir'}</button>`);
+    } else if (qmode && s.canAbattre) {
+      const n = qsel.length;
+      acts.push(`<span class="say"><i>Abattre :</i> choisis les cartes que tu es sûr de gagner${n ? ' (' + n + ')' : ''}.</span><button class="main" id="q-ok" ${n >= 2 ? '' : 'disabled'}>${qArm ? 'Confirmer : abattre ' + n + ' cartes' : 'Abattre ' + n + ' carte' + (n > 1 ? 's' : '')}</button><button id="q-cancel">Annuler</button>`);
     } else {
-      if (myPlay()) acts.push(chosen && s.legal.includes(chosen) ? `<button class="main" id="play">Jouer ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> Touche une carte deux fois.</span>`);
-      if (playing && s.hand.length > 1 && s.myQueue && s.myQueue.length) acts.push(`<span class="chip">Série : ${s.myQueue.length}</span><button id="q-clear">Arrêter</button>`);
-      else if (playing && s.hand.length > 1 && myLead) acts.push(`<button id="q-start" title="Choisis tes cartes dans l'ordre : elles partiront une par une à chaque pli que tu entames">Abattre</button>`);
+      if (myPlay()) {
+        const warn = chosen && E.faultOf(s.hand, s.trick, chosen);
+        acts.push(chosen ? `<button class="main big ${warn ? 'warnp' : ''}" id="play">${warn ? 'Jouer quand même' : 'Jouer'} ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> Touche une carte, puis appuie sur « Jouer ».</span>`);
+      }
+      if (s.canAbattre && !chosen) acts.push(`<button id="q-start" title="Pose d'un coup les cartes que tu es sûr de gagner">Abattre</button>`);
     }
 
     const counts = { S: 0, H: 0, C: 0, D: 0 };
@@ -504,29 +527,44 @@
       e.style.zIndex = p.z;
       if (c === chosen) e.style.zIndex = 200;
       e.classList.toggle('dim', !!selSuit && c[0] !== selSuit && c !== chosen);
-      e.classList.toggle('no', play && !legal.has(c) && !(selSuit && c[0] !== selSuit));
+      e.classList.toggle('no', abNo(c));
       e.classList.toggle('chosen', c === chosen);
-      const ql = qmode ? qsel : (st.myQueue || []);
+      const ql = qmode ? qsel : abPick;
       const qi = ql.indexOf(c);
       if (qi >= 0) e.dataset.q = qi + 1; else delete e.dataset.q;
       e.classList.toggle('queued', qi >= 0);
     });
   }
+  /* carte non conforme : grisée (mais jouable quand même) */
+  function abNo(c) {
+    const s = st;
+    if (s.ab && s.phase === 'abattre' && s.mySeat !== s.ab.seat && !s.ab.mine) {
+      const k = abSlot, lead = s.ab.cards[k];
+      if (lead == null || abPick[k] === c) return false;
+      const rest = s.hand.filter(x => !abPick.some((p, i) => p === x && i < k));
+      return !!E.faultOf(rest, [{ seat: s.ab.seat, card: lead }], c);
+    }
+    return myPlay() && !!E.faultOf(s.hand, s.trick, c);
+  }
   const handObs = new ResizeObserver(layoutHand);
   handObs.observe(handEl);
 
-  /* 1er toucher : la carte est choisie. 2e toucher sur la même : elle est jouée. */
+  /* toucher une carte la choisit seulement ; on la joue avec le bouton « Jouer ». Retoucher la désélectionne. */
   let sentCard = null, sentAt = 0;
   function tapCard(c) {
     if (!st || !st.hand.includes(c)) return;
-    if (qmode) { const k = qsel.indexOf(c); k >= 0 ? qsel.splice(k, 1) : qsel.push(c); return renderTable(); }
-    if (chosen !== c) { chosen = c; return renderTable(); }
-    if (!myPlay()) return toast('Attends ton tour.');
-    if (!st.legal.includes(c)) {
-      const f = forcedSuit();
-      return toast(f ? 'Tu dois fournir à ' + E.SUIT_NAMES[f] + '.' : 'Tu dois fournir la couleur demandée.');
+    const ab = st.ab;
+    if (ab && st.phase === 'abattre' && st.mySeat !== ab.seat && !ab.mine) {
+      const at = abPick.indexOf(c);
+      if (at >= 0) { abPick[at] = null; abSlot = at; return renderTable(); }
+      abPick[abSlot] = c;
+      const nx = abPick.findIndex(x => !x);
+      if (nx >= 0) abSlot = nx;
+      return renderTable();
     }
-    playCard(c);
+    if (qmode) { const k = qsel.indexOf(c); k >= 0 ? qsel.splice(k, 1) : qsel.push(c); qArm = 0; return renderTable(); }
+    chosen = chosen === c ? null : c;
+    renderTable();
   }
   function playCard(c) {
     const now = Date.now();
@@ -538,7 +576,7 @@
   handEl.addEventListener('pointerdown', e => {
     const b = e.target.closest('[data-card]');
     press = b ? { c: b.dataset.card, x: e.clientX, y: e.clientY, id: e.pointerId, long: false } : null;
-    if (press && st && st.hand.length > 1 && !qmode && ((st.phase === 'playing' && st.turn === st.mySeat && !st.trick.length) || (st.phase === 'trickEnd' && st.trickWinner === st.mySeat))) {
+    if (press && st && st.canAbattre && !qmode) {
       const pr = press;
       pr.t = setTimeout(() => { if (press !== pr) return; pr.long = true; qmode = true; qsel = [pr.c]; chosen = null; if (navigator.vibrate) navigator.vibrate(15); renderTable(); }, 550);
     }
@@ -553,6 +591,11 @@
   handEl.addEventListener('pointercancel', () => { if (press) clearTimeout(press.t); press = null; });
   handEl.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) clearTimeout(press.t); }, { passive: true });
   handEl.addEventListener('contextmenu', e => e.preventDefault());
+  /* toucher la table (hors boutons) désélectionne la carte choisie */
+  app.addEventListener('pointerup', e => {
+    if (!chosen || !st || handEl.contains(e.target) || e.target.closest('button,input,a,label,.modal')) return;
+    chosen = null; renderTable();
+  });
 
   /* ---------- fenêtres ---------- */
   function modal() {
@@ -1040,6 +1083,7 @@
     if (d.bid) return act({ type: 'bid', value: +d.bid });
     if (d.rebid) return act({ type: 'rebid', value: +d.rebid });
     if (d.card) return;
+    if (d.abslot != null) { abSlot = +d.abslot; return renderTable(); }
     if (d.verse != null) return act({ type: 'verse', target: +d.verse });
     if (d.deaf != null) return toggleDeaf(+d.deaf);
     if (d.suit) {
@@ -1081,10 +1125,13 @@
       case 't-voice': return V.on ? voiceLeave() : voiceJoin();
       case 't-mute': return voiceMute();
       case 't-unlock': try { const ctx = audioCtx(); if (ctx) ctx.resume(); } catch (e) { /* rien */ } return playAll();
-      case 'q-start': qmode = true; qsel = []; chosen = null; return renderTable();
-      case 'q-cancel': qmode = false; qsel = []; return renderTable();
-      case 'q-ok': act({ type: 'queue', cards: qsel }); toast(qsel.length ? qsel.length + ' carte' + (qsel.length > 1 ? 's' : '') + ' abattue' + (qsel.length > 1 ? 's' : '') + ' : elles partent une par une.' : 'Série arrêtée.'); qmode = false; qsel = []; return renderTable();
-      case 'q-clear': act({ type: 'queue', cards: [] }); return toast('Série arrêtée.');
+      case 'q-start': qmode = true; qsel = []; qArm = 0; chosen = null; return renderTable();
+      case 'q-cancel': qmode = false; qsel = []; qArm = 0; return renderTable();
+      case 'q-ok':
+        if (qsel.length < 2) return;
+        if (!qArm) { qArm = Date.now(); renderTable(); setTimeout(() => { if (qArm && Date.now() - qArm >= 3900) { qArm = 0; if (st) renderTable(); } }, 4000); return; }
+        act({ type: 'abattre', cards: qsel.slice() }); qmode = false; qsel = []; qArm = 0; return renderTable();
+      case 'ab-ok': if (abPick.every(Boolean)) act({ type: 'abReply', cards: abPick.slice() }); return;
       case 't-sound': return toggleSound();
       case 'play': if (chosen) playCard(chosen); return;
       case 'vok': return act({ type: 'vote', value: 'ok' });
