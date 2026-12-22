@@ -163,7 +163,7 @@
   function renderLobby() {
     if (!ONLINE && !hello) { hello = true; tx.emit('hello', { clientId, name }); }
     const playingT = t => !['waiting', 'gameOver'].includes(t.phase);
-    const status = t => t.phase === 'waiting' ? (t.humans ? 'En attente' : 'Libre') : t.phase === 'gameOver' ? 'Terminée' : 'En jeu';
+    const status = t => t.phase === 'waiting' ? (t.humans ? 'En attente' : 'Libre') : t.phase === 'gameOver' ? 'Terminée' : t.paused ? 'En pause' : 'En jeu';
     const seated = lobby.reduce((a, t) => a + t.humans, 0);
     const free = lobby.reduce((a, t) => a + t.seats.filter(x => !x).length, 0);
     const live = lobby.filter(playingT).length;
@@ -179,7 +179,7 @@
         const full = t.seats.every(s => s && !s.bot);
         const playing = playingT(t);
         return `<article class="blk tbl"><div class="hd"><div><div class="lab">Table ${t.id + 1}</div><h2>${esc(t.name)}</h2></div><span class="chip">${playing ? '<span class="pulse"></span>' : ''}${status(t)}</span></div>
-          <div class="places">${t.seats.map((s, j) => `<div class="box"><div class="lab">Place ${j + 1}</div>${s ? `<strong>${esc(s.name)}${s.bot ? ' · bot' : ''}</strong>` : '<strong class="off">Libre</strong>'}</div>`).join('')}</div>
+          <div class="places">${t.seats.map((s, j) => `<div class="box"><div class="lab">Place ${j + 1}</div>${s ? `<strong>${esc(s.name)}${s.away ? ' · absent' : s.bot ? ' · bot' : ''}</strong>` : '<strong class="off">Libre</strong>'}</div>`).join('')}</div>
           <p class="meta">Objectif ${t.limit} points · ${t.bots ? 'bots activés' : 'sans bots'}</p>
           <div class="act"><button class="main" data-join="${t.id}" ${full ? 'disabled' : ''}>${playing ? 'Prendre la place d\'un bot' : 'Rejoindre'}</button><button data-invite="${t.id}">Inviter</button></div>
         </article>`;

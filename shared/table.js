@@ -95,15 +95,19 @@
       this.changed();
       return { ok: true };
     }
-    leave(clientId) {
+    leave(clientId, lost) {
       const i = this.seatOf(clientId);
       if (i < 0) return;
       const s = this.seats[i];
-      if (this.inGame() || this.tour) { s.bot = true; s.connected = false; if (this.inGame()) this.say(s.name + ' est parti, un bot joue sa main.'); }
+      if (this.inGame() || this.tour) {
+        s.bot = true; s.connected = false;
+        if (!this.tour && this.humans() === 0 && !lost) { this.say(s.name + ' a quitté : plus personne à table, la partie est arrêtée.'); this.toWaiting(); this.changed(); return; }
+        if (this.inGame()) this.say(s.name + (lost ? ' a perdu la connexion.' : ' est parti, un bot joue sa main.'));
+      }
       else this.seats[i] = null;
       this.changed();
     }
-    disconnect(clientId) { this.leave(clientId); }
+    disconnect(clientId) { this.leave(clientId, true); }
 
     /* ---------- actions ---------- */
     act(clientId, a) {
@@ -355,7 +359,7 @@
 
     /* ---------- moteur du temps : bots, minuteries, transitions ---------- */
     advance() {
-      if (!this.tour && this.inGame() && this.humans() === 0) return this.schedule(() => this.toWaiting(), 180000);
+      if (!this.tour && this.inGame() && this.humans() === 0) return this.schedule(() => this.toWaiting(), 60000);
       const rnd = () => DELAY.botMin + Math.random() * (DELAY.botMax - DELAY.botMin);
       const isBot = j => this.seats[j] && this.seats[j].bot;
       if (this.botVerse && ['playing', 'trickEnd'].includes(this.phase)) {
@@ -466,8 +470,8 @@
     summary() {
       return {
         id: this.id, name: this.name, limit: this.limit, phase: this.phase, bots: this.bots,
-        seats: this.seats.map(s => s && { name: s.name, bot: s.bot }),
-        humans: this.humans()
+        seats: this.seats.map(s => s && { name: s.name, bot: s.bot, away: !!(s.bot && s.clientId && !s.connected) }),
+        humans: this.humans(), paused: this.inGame() && this.humans() === 0
       };
     }
   }
