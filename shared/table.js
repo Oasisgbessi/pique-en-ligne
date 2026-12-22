@@ -5,7 +5,8 @@
 })(typeof self !== 'undefined' ? self : this, function (E) {
   const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 3000, boleBot: 1800, verse: 5000, botVerse: 1400, confirm: 5000 };
   const BOT_NAMES = ['Kodjo', 'Afi', 'Sènan', 'Yao', 'Ablavi', 'Dossou', 'Koffi', 'Mawuena', 'Rachida', 'Fifamè'];
-  const TABLE_NAMES = ['Table Cotonou', 'Table Calavi', 'Table Lokossa', 'Table Ouidah'];
+  const TABLE_NAMES = ['Cotonou', 'Calavi', 'Lokossa', 'Ouidah', 'Porto-Novo', 'Parakou', 'Abomey', 'Bohicon', 'Natitingou', 'Djougou', 'Kandi', 'Grand-Popo', 'Ganvié'].map(n => 'Table ' + n);
+  const TABLE_COUNT = TABLE_NAMES.length;
 
   const clean = s => String(s || '').replace(/[<>]/g, '').trim().slice(0, 18);
 
@@ -429,7 +430,7 @@
   }
 
   class Lobby {
-    constructor(onChange) { this.tables = [0, 1, 2, 3].map(i => new Table(i, onChange)); }
+    constructor(onChange) { this.tables = Array.from({ length: TABLE_COUNT }, (_, i) => new Table(i, onChange)); }
     get(id) { return this.tables[id]; }
     summary() { return this.tables.map(t => t.summary()); }
     findClient(clientId) { return this.tables.find(t => t.reservedSeat(clientId) >= 0); }

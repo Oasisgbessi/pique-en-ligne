@@ -13,7 +13,7 @@
   let lobby = [], st = null, tEnd = 0, tTotal = 1, bEnd = 0, prevTrick = 0;
   let sheet = false, backArmed = false, hello = false, iosHelp = false, installEvt = null;
   let selSuit = null, chosen = null, preloaded = false;
-  const hm = /^#table-([1-4])$/.exec(location.hash);
+  const hm = /^#table-([1-9]|1[0-3])$/.exec(location.hash);
   let pendingTable = hm ? +hm[1] - 1 : null;
 
   /* ---------- transport : serveur en ligne ou démo dans le navigateur ---------- */
@@ -105,13 +105,13 @@
         ${[[1, -20], [2, 22], [3, 23], [4, 24], [5, -20]].map(([t, p]) => `<div><span>${t} pli${t > 1 ? 's' : ''}</span><i class="${p < 0 ? 'n' : ''}" style="width:${Math.abs(p) / 24 * 100}%"></i><b>${p > 0 ? '+' : ''}${p}</b></div>`).join('')}
       </div></div>
       <div class="box"><div class="lab">Fin de partie</div><h3>La limite de la table</h3><p>La partie s'arrête dès qu'un joueur atteint la limite. En cas d'égalité en tête, on joue une main de plus.</p></div>
-    </div></section><footer class="foot">Pique en ligne · quatre tables · chacun pour soi</footer>`;
+    </div></section><footer class="foot">Pique en ligne · treize tables · chacun pour soi</footer>`;
   const brand = right => `<header class="topbar"><div class="brand"><span class="mark">${C.icon('S', 20)}</span><div><b>PIQUE · EN LIGNE</b><small>Le jeu entre amis</small></div></div><div class="btns">${right || ''}</div></header>`;
 
   function renderWelcome() {
     app.innerHTML = `<div class="page">${brand(installBtn())}<div class="wrap">
       <section class="hero fade"><div><div class="eyebrow">Le Pique entre amis</div><h1>Pique</h1>
-        <p>Quatre tables, chacun pour soi. Annonce tes plis, surveille les bolés, et que le meilleur gagne la soirée.${pendingTable != null ? ' Un ami t\'invite à la Table ' + (pendingTable + 1) + '.' : ''}</p></div></section>
+        <p>Treize tables, chacun pour soi. Annonce tes plis, surveille les bolés, et que le meilleur gagne la soirée.${pendingTable != null ? ' Un ami t\'invite à la Table ' + (pendingTable + 1) + '.' : ''}</p></div></section>
       <section class="blk joinbox fade d1"><div class="lab">Ton pseudo</div>
         <form class="join" id="hello"><input type="text" id="pseudo" maxlength="18" autocomplete="nickname" placeholder="Comment on t'appelle ?" value="${esc(name)}" aria-label="Ton pseudo"><button class="main">${pendingTable != null ? 'Rejoindre la table' : 'Entrer au salon'}</button></form></section>
       ${RULES}</div></div>${iosModal()}`;
