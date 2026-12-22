@@ -365,21 +365,3 @@ button.unlock{min-height:38px;padding:0 12px;font-size:12px;flex:none}
 /* toasts en haut pour ne jamais couvrir la main */
 #toast{bottom:auto!important;top:calc(env(safe-area-inset-top,0px) + 68px)!important}
 @media (max-width:420px){.opp .verse{padding:0 8px;min-height:30px;font-size:11px}.opp .vdeaf{width:22px;height:22px}}
-/* abattre simultané */
-.abwrap{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px 6px;text-align:center}
-.abwrap p{font-size:12px;color:#bbb;margin:0}
-.abwrap .tbar{width:60%;max-width:220px}
-.abrow{display:flex;gap:8px;max-width:100%;overflow-x:auto;padding:4px 2px 8px;scroll-snap-type:x proximity}
-.abcol{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:6px;scroll-snap-align:center}
-.abcol>.card{width:clamp(46px,14vw,66px)}
-.abslot{width:clamp(46px,14vw,66px);aspect-ratio:240/336;border-radius:8px;border:1.5px dashed #ffffff40;background:#ffffff08;color:#aaa;display:grid;place-items:center;padding:0;font-size:22px}
-.abslot.on{border:2px solid #fff;box-shadow:0 0 0 3px #ffffff25;background:#ffffff14;color:#fff}
-.abslot.full{border-style:solid}
-.abslot .card{width:100%;display:block}
-.abslot:disabled{opacity:.85}
-.abmini{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;color:#999}
-.abmini .card{width:clamp(34px,10vw,46px)}
-.abmini.best .card{box-shadow:0 0 0 2px #fff,0 0 16px #ffffff40}
-.abmini.best span{color:#fff;font-weight:700}
-.acts .main.big{min-height:48px;padding:0 22px;font-size:15px;font-weight:800}
-.acts .main.warnp{background:linear-gradient(135deg,#f4d9c8,#c9967a);color:#2a1408}
