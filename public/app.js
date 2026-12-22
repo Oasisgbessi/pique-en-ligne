@@ -5,16 +5,25 @@
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } }
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* stockage indisponible */ } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* stockage indisponible */ } }
   };
   let clientId = store.get('pq_id');
   if (!clientId) { clientId = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set('pq_id', clientId); }
   let name = store.get('pq_name') || '';
+  const ONLINE = !window.PIQUE_LOCAL;
+  let auth = null, authStep = 'login', authName = '', authBusy = false, authErr = '', kicked = null, board = null;
+  let token = store.get('pq_tok');
+  if (ONLINE) name = '';
   let lobby = [], st = null, tEnd = 0, tTotal = 1, bEnd = 0, prevTrick = 0;
   let sheet = false, backArmed = false, hello = false, iosHelp = false, installEvt = null;
   let selSuit = null, chosen = null, preloaded = false;
   const hm = /^#table-([1-9]|1[0-3])$/.exec(location.hash);
   let pendingTable = hm ? +hm[1] - 1 : null;
+  const tm = /^#tournoi-([A-Za-z0-9]{5})$/.exec(location.hash);
+  let pendingTour = tm ? tm[1].toUpperCase() : null;
+  let section = 'home', tours = [], tour = null, tourHidden = false, bracket = false;
+  const tf = { name: '', limit: 100, formula: 'four' };
 
   /* ---------- transport : serveur en ligne ou démo dans le navigateur ---------- */
   let tx;
@@ -27,7 +36,7 @@
     const sock = window.io();
     tx = { on: (e, f) => sock.on(e, f), emit: (e, d) => sock.emit(e, d) };
     sock.on('connect', () => {
-      if (name) { hello = true; tx.emit('hello', { clientId, name }); }
+      if (token && !kicked) { authBusy = true; tx.emit('auth-token', { token }); }
       if (V.on) setTimeout(() => { closePeers(); tx.emit('voice-join'); }, 700);
     });
     sock.on('disconnect', () => toast('Connexion perdue, reconnexion…'));
@@ -35,8 +44,33 @@
   }
   const act = a => tx.emit('act', a);
 
+  /* ---------- comptes ---------- */
+  tx.on('auth-ok', a => {
+    auth = a; name = a.name; clientId = 'u' + a.id; token = a.token; store.set('pq_tok', a.token); store.set('pq_name', a.name);
+    authBusy = false; authErr = ''; authStep = 'login'; kicked = null; hello = true;
+    render();
+  });
+  tx.on('auth-new', a => { authBusy = false; authErr = ''; authStep = 'create'; authName = a.name; render(); setTimeout(() => { const f = document.getElementById('pin2'); if (f) f.focus(); }, 0); });
+  tx.on('auth-fail', a => {
+    authBusy = false;
+    if (a.reason === 'token') { store.del('pq_tok'); token = null; auth = null; name = ''; }
+    authErr = a.error || 'Connexion impossible.';
+    if (auth) toast(authErr); else render();
+  });
+  tx.on('auth-out', () => { store.del('pq_tok'); token = null; auth = null; name = ''; st = null; tour = null; section = 'home'; authStep = 'login'; render(); });
+  tx.on('kicked', k => { kicked = k.msg; auth = null; name = ''; st = null; tour = null; if (V.on) voiceLeave(true); render(); });
+  tx.on('leaderboard', b => { board = b; if (section === 'board' && !st) render(); });
+
+  tx.on('tournaments', l => { tours = l || []; if (!st && (!tour || tourHidden)) render(); });
+  tx.on('tour', v => {
+    if (v && (!tour || tour.code !== v.code)) tourHidden = false;
+    tour = v;
+    if (!v) bracket = false;
+    if (!st || bracket || (st.tour && st.phase === 'gameOver')) render();
+  });
   tx.on('lobby', l => {
     lobby = l;
+    if (pendingTour && name) { tx.emit('tour-join', { code: pendingTour }); pendingTour = null; section = 'tours'; }
     if (pendingTable != null && name && !st) { tx.emit('join', { tableId: pendingTable }); pendingTable = null; }
     if (!st) render();
   });
@@ -45,6 +79,8 @@
     try { soundFor(st, s); } catch (e) { /* son indisponible */ }
     if (!s && V.on) voiceLeave(true);
     st = s;
+    if (s && s.id !== chatTable) { resetChat(s.id); (s.chat || []).forEach(m => addChat(m, true)); }
+    if (!s && chatTable != null) { resetChat(null); closeChat(); }
     if (s && s.verse && s.verse.id !== lastVerseId) {
       const v = s.verse, n = j => s.seats[j] ? s.seats[j].name : '?';
       if (st && st.id === s.id && !v.found) toast(n(v.by) + ' a versé contre ' + n(v.target) + ' à tort : -10 pour ' + n(v.by) + ', le jeu continue.');
@@ -90,9 +126,15 @@
   const link = id => location.origin + location.pathname + '#table-' + (id + 1);
 
   function render() {
+    if (ONLINE && !auth) return kicked ? renderKicked() : renderLogin();
     if (!name) return renderWelcome();
-    if (!st) return renderLobby();
-    renderTable();
+    if (!ONLINE && !hello) { hello = true; tx.emit('hello', { clientId, name }); }
+    if (st) return renderTable();
+    if (tour && !tourHidden) return renderTour();
+    if (section === 'tables') return renderLobby();
+    if (section === 'tours') return renderTours();
+    if (section === 'board') return renderBoard();
+    renderHome();
   }
 
   /* ---------- accueil ---------- */
@@ -111,21 +153,21 @@
   function renderWelcome() {
     app.innerHTML = `<div class="page">${brand(installBtn())}<div class="wrap">
       <section class="hero fade"><div><div class="eyebrow">Le Pique entre amis</div><h1>Pique</h1>
-        <p>Treize tables, chacun pour soi. Annonce tes plis, surveille les bolés, et que le meilleur gagne la soirée.${pendingTable != null ? ' Un ami t\'invite à la Table ' + (pendingTable + 1) + '.' : ''}</p></div></section>
+        <p>Treize tables, chacun pour soi. Annonce tes plis, surveille les bolés, et que le meilleur gagne la soirée.${pendingTable != null ? ' Un ami t\'invite à la Table ' + (pendingTable + 1) + '.' : pendingTour ? ' Un ami t\'invite à un tournoi.' : ''}</p></div></section>
       <section class="blk joinbox fade d1"><div class="lab">Ton pseudo</div>
-        <form class="join" id="hello"><input type="text" id="pseudo" maxlength="18" autocomplete="nickname" placeholder="Comment on t'appelle ?" value="${esc(name)}" aria-label="Ton pseudo"><button class="main">${pendingTable != null ? 'Rejoindre la table' : 'Entrer au salon'}</button></form></section>
+        <form class="join" id="hello"><input type="text" id="pseudo" maxlength="18" autocomplete="nickname" placeholder="Comment on t'appelle ?" value="${esc(name)}" aria-label="Ton pseudo"><button class="main">${pendingTable != null ? 'Rejoindre la table' : pendingTour ? 'Rejoindre le tournoi' : 'Entrer au salon'}</button></form></section>
       ${RULES}</div></div>${iosModal()}`;
   }
 
   /* ---------- salon ---------- */
   function renderLobby() {
-    if (!hello) { hello = true; tx.emit('hello', { clientId, name }); }
+    if (!ONLINE && !hello) { hello = true; tx.emit('hello', { clientId, name }); }
     const playingT = t => !['waiting', 'gameOver'].includes(t.phase);
     const status = t => t.phase === 'waiting' ? (t.humans ? 'En attente' : 'Libre') : t.phase === 'gameOver' ? 'Terminée' : 'En jeu';
     const seated = lobby.reduce((a, t) => a + t.humans, 0);
     const free = lobby.reduce((a, t) => a + t.seats.filter(x => !x).length, 0);
     const live = lobby.filter(playingT).length;
-    app.innerHTML = `<div class="page">${brand(installBtn() + '<button class="ghost" id="rename">Pseudo</button>')}<div class="wrap">
+    app.innerHTML = `<div class="page">${brand('<button class="ghost" id="home">Accueil</button>')}<div class="wrap">
       <section class="hero sm fade"><div><div class="eyebrow">Le salon</div><h1>Bonsoir, ${esc(name)}</h1><p>Choisis une table, invite tes amis, et lancez la partie.</p>
         ${live ? `<div class="chip"><span class="pulse"></span>${live} partie${live > 1 ? 's' : ''} en cours</div>` : ''}</div></section>
       <div class="stats fade d1">
@@ -142,6 +184,130 @@
           <div class="act"><button class="main" data-join="${t.id}" ${full ? 'disabled' : ''}>${playing ? 'Prendre la place d\'un bot' : 'Rejoindre'}</button><button data-invite="${t.id}">Inviter</button></div>
         </article>`;
       }).join('')}</div>${RULES}</div></div>${iosModal()}`;
+  }
+
+
+  /* ---------- connexion ---------- */
+  function renderLogin() {
+    const invite = pendingTable != null ? ' Un ami t\'invite à la Table ' + (pendingTable + 1) + '.' : pendingTour ? ' Un ami t\'invite à un tournoi.' : '';
+    const create = authStep === 'create';
+    app.innerHTML = `<div class="page">${brand(installBtn())}<div class="wrap">
+      <section class="hero fade"><div><div class="eyebrow">Le Pique entre amis</div><h1>Pique</h1>
+        <p>Treize tables, chacun pour soi. Annonce tes plis, surveille les bolés, et que le meilleur gagne la soirée.${invite}</p></div></section>
+      <section class="blk joinbox fade d1">
+        ${authBusy && !create ? '<div class="lab">Connexion</div><p class="meta">Reconnexion à ton compte…</p>' : `
+        <div class="lab">${create ? 'Nouveau compte' : 'Ton compte'}</div>
+        ${create ? `<h3 class="authttl">Bienvenue, ${esc(authName)} !</h3><p class="meta">Ce pseudo est libre. Retape ton code à 4 chiffres pour créer ton compte. Garde-le bien : il te servira à te reconnecter sur n'importe quel appareil.</p>` : '<p class="meta">Ton pseudo et ton code à 4 chiffres. Pseudo nouveau ? On te crée ton compte.</p>'}
+        <form class="authf" id="login">
+          <label class="fld"><span class="lab">Pseudo</span><input type="text" id="apseudo" maxlength="18" autocomplete="username" placeholder="Comment on t'appelle ?" value="${esc(create ? authName : (authName || store.get('pq_name') || ''))}" ${create ? 'readonly' : ''}></label>
+          <label class="fld"><span class="lab">Code à 4 chiffres</span><input type="password" id="apin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="${create ? 'new-password' : 'current-password'}" placeholder="••••"></label>
+          ${create ? '<label class="fld"><span class="lab">Confirme le code</span><input type="password" id="pin2" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="new-password" placeholder="••••"></label>' : ''}
+          ${authErr ? `<p class="warn">${esc(authErr)}</p>` : ''}
+          <div class="row2"><button class="main" ${authBusy ? 'disabled' : ''}>${create ? 'Créer mon compte' : 'Entrer'}</button>${create ? '<button type="button" class="ghost" id="authback">Changer de pseudo</button>' : ''}</div>
+        </form>`}
+      </section>
+      ${RULES}</div></div>${iosModal()}`;
+    if (!authBusy) setTimeout(() => { const f = document.getElementById(create ? 'apin' : (document.getElementById('apseudo').value ? 'apin' : 'apseudo')); if (f && matchMedia('(pointer:fine)').matches) f.focus(); }, 0);
+  }
+  function renderKicked() {
+    app.innerHTML = `<div class="page">${brand('')}<div class="wrap">
+      <section class="blk wbox fade"><div class="eyebrow">Compte ouvert ailleurs</div><h2>Tu joues sur un autre appareil</h2>
+        <p>${esc(kicked)} Une seule connexion à la fois par compte : c'est ce qui empêche quelqu'un d'autre de jouer sous ton pseudo.</p>
+        <div class="row2"><button class="main" id="retake">Reprendre ici</button><button class="ghost" id="logout2">Changer de compte</button></div></section></div></div>`;
+  }
+
+  /* ---------- classement ---------- */
+  function renderBoard() {
+    if (!board) tx.emit('leaderboard');
+    const b = board || { top: [], me: null };
+    const row = (p, r, mine) => `<tr class="${mine ? 'lbme' : ''}"><td>${r}</td><td>${esc(p.name)}</td><td>${p.wins}</td><td>${p.games}</td><td>${p.points}</td><td>${p.best == null ? '–' : p.best}</td><td>${p.tournaments_won}</td></tr>`;
+    const inTop = b.me && b.top.some(p => p.id === b.me.id);
+    app.innerHTML = `<div class="page">${brand('<button class="ghost" id="home">Accueil</button>')}<div class="wrap">
+      <section class="hero sm fade"><div><div class="eyebrow">Salon 3</div><h1>Le classement</h1><p>Toutes les soirées confondues : d'abord les victoires, puis les points.</p></div></section>
+      ${b.me ? `<div class="stats fade d1">
+        <div class="blk stat"><div class="lab">Ton rang</div><b>${b.me.games || b.me.tournaments_won ? b.me.rank : '–'}</b><small>${b.me.games} partie${b.me.games > 1 ? 's' : ''}</small></div>
+        <div class="blk stat"><div class="lab">Victoires</div><b>${b.me.wins}</b><small>${b.me.points} points au total</small></div>
+        <div class="blk stat"><div class="lab">Tournois</div><b>${b.me.tournaments_won}</b><small>${b.me.versements_justes} triche${b.me.versements_justes > 1 ? 's' : ''} démasquée${b.me.versements_justes > 1 ? 's' : ''}</small></div>
+      </div>` : ''}
+      <section class="sect fade d2"><div class="eyebrow">Top 20</div><h2>Les meilleurs joueurs</h2>
+        ${!board ? '<p class="meta">Chargement…</p>' : b.top.length ? `<div class="scroll"><table class="lb"><thead><tr><th>#</th><th>Joueur</th><th>Vict.</th><th>Parties</th><th>Points</th><th>Record</th><th>Tournois</th></tr></thead><tbody>
+          ${b.top.map((p, i) => row(p, i + 1, b.me && p.id === b.me.id)).join('')}
+          ${b.me && !inTop && (b.me.games || b.me.tournaments_won) ? row(b.me, b.me.rank, true) : ''}
+        </tbody></table></div>` : '<p class="meta">Personne n\'a encore fini de partie. Le premier vainqueur ouvrira le classement.</p>'}
+      </section></div></div>`;
+  }
+
+  /* ---------- accueil : deux salons ---------- */
+  function renderHome() {
+    const seated = lobby.reduce((a, t) => a + t.humans, 0);
+    const live = lobby.filter(t => !['waiting', 'gameOver'].includes(t.phase)).length;
+    const openT = tours.filter(t => t.state !== 'done').length;
+    app.innerHTML = `<div class="page">${brand(installBtn() + (ONLINE ? '<button class="ghost" id="logout">Se déconnecter</button>' : '<button class="ghost" id="rename">Pseudo</button>'))}<div class="wrap">
+      <section class="hero sm fade"><div><div class="eyebrow">Bienvenue</div><h1>Bonsoir, ${esc(name)}</h1><p>Choisis ton salon : une partie entre amis, ou un tournoi pour la soirée.</p></div></section>
+      <div class="sections fade d1">
+        <button class="blk sectbtn" data-section="tables"><div class="lab">Salon 1</div><h2>Tables libres</h2><p>${lobby.length || 13} tables. On s'assoit où on veut, entre amis ou avec des bots.</p>
+          <span class="chip">${live ? '<span class="pulse"></span>' : ''}${seated} joueur${seated > 1 ? 's' : ''} · ${live} partie${live > 1 ? 's' : ''} en cours</span></button>
+        <button class="blk sectbtn" data-section="tours"><div class="lab">Salon 2</div><h2>Tournois</h2><p>Une soirée en pyramide sur plusieurs tables, jusqu'au vainqueur de la soirée.</p>
+          <span class="chip">${openT ? '<span class="pulse"></span>' : ''}${openT} tournoi${openT > 1 ? 's' : ''} ouvert${openT > 1 ? 's' : ''}</span></button>
+        ${ONLINE ? `<button class="blk sectbtn" data-section="board"><div class="lab">Salon 3</div><h2>Classement</h2><p>Les meilleurs joueurs de toutes les soirées : victoires, points, tournois gagnés.</p>
+          <span class="chip">Ton compte : ${esc(name)}</span></button>` : ''}
+      </div>${RULES}</div></div>${iosModal()}`;
+  }
+
+  /* ---------- tournois ---------- */
+  const FORMULA = { four: '4 joueurs par table', three: '3 joueurs + 1 bot par table' };
+  const tourLink = code => location.origin + location.pathname + '#tournoi-' + code;
+  const tourState = t => t.state === 'waiting' ? 'Inscriptions' : t.state === 'running' ? 'En cours' : 'Terminé';
+  function renderTours() {
+    app.innerHTML = `<div class="page">${brand('<button class="ghost" id="home">Accueil</button>')}<div class="wrap">
+      <section class="hero sm fade"><div><div class="eyebrow">Salon 2</div><h1>Les tournois</h1><p>Crée un tournoi, envoie le lien, et l'arbitre installe tout le monde sur les tables au fil des tours.</p></div></section>
+      <section class="blk tcreate fade d1"><div class="eyebrow">Nouveau tournoi</div>
+        <form id="tcreate">
+          <div><div class="lab">Nom</div><input type="text" id="tname" maxlength="30" placeholder="Tournoi de ${esc(name)}" value="${esc(tf.name)}" aria-label="Nom du tournoi"></div>
+          <div><div class="lab">Limite de points · la même à tous les tours</div><div class="limits">${[100, 150, 300].map(v => `<button type="button" class="${tf.limit === v ? 'on' : ''}" data-tlimit="${v}">${v}</button>`).join('')}
+            <input type="number" id="tlim" inputmode="numeric" min="20" max="2000" placeholder="Autre" aria-label="Autre limite" value="${[100, 150, 300].includes(tf.limit) ? '' : tf.limit}"></div></div>
+          <div><div class="lab">Formule</div><div class="formula">${Object.keys(FORMULA).map(k => `<button type="button" class="box ${tf.formula === k ? 'on' : ''}" data-formula="${k}"><strong>${FORMULA[k]}</strong><small>${k === 'four' ? 'Les bots complètent seulement s\'il manque du monde.' : 'Un bot à chaque table, pour plus de challenge.'}</small></button>`).join('')}</div></div>
+          <button class="main">Créer le tournoi</button>
+        </form></section>
+      <section class="sect fade d2"><div class="eyebrow">En ce moment</div><h2>Tournois ouverts</h2>
+        ${tours.length ? `<div class="tlist">${tours.map(t => `<article class="blk trow"><div><div class="lab">${tourState(t)} · code ${esc(t.code)}</div><h3>${esc(t.name)}</h3><p class="meta">Organisé par ${esc(t.orgName)} · ${t.players} inscrit${t.players > 1 ? 's' : ''} · ${FORMULA[t.formula] || ''} · ${t.limit} pts</p></div>
+          <button class="${t.state === 'waiting' ? 'main' : ''}" data-tjoin="${esc(t.code)}">${t.state === 'waiting' ? 'S\'inscrire' : 'Voir le tableau'}</button></article>`).join('')}</div>`
+          : '<div class="blk empty"><p>Aucun tournoi pour l\'instant. Crée le premier et envoie le lien à tes amis.</p></div>'}
+      </section></div></div>`;
+  }
+
+  function bracketHTML(T) {
+    if (!T.rounds.length) return '';
+    return `<div class="bracket">${T.rounds.map(r => `<div class="round"><div class="eyebrow">Tour ${r.n}</div>${r.groups.map(g => `<div class="grp ${g.final ? 'fin' : ''}"><div class="lab">${esc(g.label)}</div>${g.tables.map(t => `<div class="btab ${t.done ? 'done' : 'live'}">
+        ${t.players.map(p => `<div class="bpl ${p.up ? 'up' : ''} ${p.me ? 'me' : ''} ${p.bot ? 'bot' : ''}"><span>${p.rank ? p.rank + '. ' : ''}${esc(p.name)}${p.bot ? ' · bot' : ''}</span><b>${p.score}</b></div>`).join('')}
+        <small>${t.done ? 'Terminée' : '<span class="pulse"></span>En jeu'}</small></div>`).join('')}</div>`).join('')}</div>`).join('')}</div>`;
+  }
+  function podiumHTML(T) {
+    if (!T.podium.length) return '';
+    const place = i => i === 0 ? '1er' : (i + 1) + 'e';
+    return `<section class="blk wbox fade"><div class="eyebrow">Classement final</div><h2>${esc(T.podium[0])} remporte la soirée</h2>
+      <div class="podium">${T.podium.map((n, i) => `<div><b>${place(i)}</b><span>${esc(n)}</span><span></span></div>`).join('')}</div></section>`;
+  }
+  function renderTour() {
+    const T = tour;
+    const n = T.players.length, size = T.formula === 'three' ? 3 : 4;
+    const k = Math.max(1, Math.ceil(n / size));
+    app.innerHTML = `<div class="page">${brand(`<button class="ghost" id="tback">${T.state === 'waiting' ? 'Quitter' : 'Tournois'}</button>`)}<div class="wrap">
+      <section class="hero sm fade"><div><div class="eyebrow">Tournoi · code ${esc(T.code)}</div><h1>${esc(T.name)}</h1><p>${FORMULA[T.formula]} · objectif ${T.limit} points à chaque tour · organisé par ${esc(T.orgName)}</p>
+        ${T.state === 'running' ? '<div class="chip"><span class="pulse"></span>Tournoi en cours</div>' : ''}</div></section>
+      ${T.state === 'waiting' ? `<section class="blk wbox fade d1"><div><div class="eyebrow">Salle d'attente</div><h2>${n} inscrit${n > 1 ? 's' : ''}</h2><p>${n >= 2 ? 'Au départ : ' + k + ' table' + (k > 1 ? 's' : '') + (T.formula === 'three' ? ', un bot à chaque table.' : '.') : 'Il faut au moins 2 joueurs.'}</p></div>
+        <div class="tplayers">${T.players.map(p => `<span class="chip">${esc(p)}</span>`).join('')}</div>
+        <div class="invite"><button class="main" id="tinvite">Inviter des amis</button><code>${esc(tourLink(T.code))}</code></div>
+        ${T.isOrg ? `<button class="main" id="tstart" ${n < 2 ? 'disabled' : ''}>Lancer le tournoi (${n} joueur${n > 1 ? 's' : ''})</button>` : `<p>${esc(T.orgName)} lance le tournoi quand tout le monde est là.</p>`}
+        ${T.registered ? '' : '<p class="warn">Tu n\'es pas inscrit à ce tournoi.</p>'}</section>` : ''}
+      ${T.myTable != null ? `<div class="fade"><button class="main wide" data-join="${T.myTable}">Rejoindre ma table</button></div>` : ''}
+      ${T.state === 'done' ? podiumHTML(T) : ''}
+      ${T.rounds.length ? `<section class="sect fade d2"><div class="eyebrow">Le tableau</div><h2>La pyramide</h2><p class="meta">Surlignés : les joueurs qui montent chez les gagnants. Les bots ne montent jamais.</p><div class="scroll">${bracketHTML(T)}</div></section>` : ''}
+    </div></div>`;
+  }
+  async function shareUrl(url, text) {
+    try { if (navigator.share && !window.PIQUE_LOCAL) { await navigator.share({ title: 'Pique', text, url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(url); toast('Lien copié. Envoie-le à tes amis.'); } catch (e) { toast('Copie le lien affiché sous le bouton.'); }
   }
 
   function iosModal() {
@@ -188,7 +354,7 @@
     if (selSuit && !s.hand.some(c => c[0] === selSuit)) selSuit = null;
     if (chosen && !s.hand.includes(chosen)) chosen = null;
 
-    const seatLab = j => j === s.host ? 'Hôte' : (s.seats[j] && s.seats[j].bot ? 'Bot' : 'Joueur');
+    const seatLab = j => j === s.host && !s.tour ? 'Hôte' : (s.seats[j] && s.seats[j].bot ? 'Bot' : 'Joueur');
     const opp = j => {
       const p = s.seats[j], pos = 'o-' + P[rel(j)];
       if (!p) return `<div class="opp empty ${pos}"><div class="lab">Place ${j + 1}</div><div><b>Libre</b></div><small>${s.bots ? 'un bot la prendra' : 'en attente'}</small></div>`;
@@ -235,11 +401,11 @@
     s.hand.forEach(c => counts[c[0]]++);
     const tabs = s.hand.length ? `<div class="tabs">${['S', 'H', 'C', 'D'].map(x => `<button class="${x === 'H' || x === 'D' ? 'r' : ''} ${selSuit === x ? 'on' : ''}" data-suit="${x}" aria-label="${E.SUIT_NAMES[x]}" ${!counts[x] ? 'disabled' : ''}>${C.icon(x)}<span>${counts[x]}</span></button>`).join('')}</div>` : '';
 
-    const mine = me >= 0 && s.seats[me] ? `<div class="mine ${inPlay && s.turn === me ? 'turn' : ''}"><div><div class="lab">Toi${me === s.host ? ' · hôte' : ''}${me === s.dealer ? ' · donne' : ''}</div><b>${nm(me)}</b>${vmic(me)}<small>${line(me) || '&nbsp;'}</small></div><span class="sc">${s.scores[me]}</span></div>` : '';
+    const mine = me >= 0 && s.seats[me] ? `<div class="mine ${inPlay && s.turn === me ? 'turn' : ''}"><div><div class="lab">Toi${me === s.host && !s.tour ? ' · hôte' : ''}${me === s.dealer ? ' · donne' : ''}</div><b>${nm(me)}</b>${vmic(me)}<small>${line(me) || '&nbsp;'}</small></div><span class="sc">${s.scores[me]}</span></div>` : '';
 
     app.innerHTML = `<div class="game">
-      <header class="topbar bar"><button class="ghost" id="back">${backArmed ? 'Quitter ? Un bot jouera' : 'Salon'}</button>
-        <div class="t"><b>${esc(s.name)}</b><span>Objectif ${s.limit} pts${s.tiebreak ? ' · départage' : ''}</span></div>
+      <header class="topbar bar">${s.tour ? '<button class="ghost" id="tview">Tournoi</button>' : `<button class="ghost" id="back">${backArmed ? 'Quitter ? Un bot jouera' : 'Salon'}</button>`}
+        <div class="t"><b>${esc(s.name)}</b><span>${s.tour ? esc(s.tour.tournament || 'Tournoi') + ' · ' + s.limit + ' pts' : 'Objectif ' + s.limit + ' pts'}${s.tiebreak ? ' · départage' : ''}</span></div>
         <button class="ghost" id="sheet">Scores</button></header>
       <section class="board ph-${s.phase}">${[1, 2, 3].map(r => opp(at(r))).join('')}${mid}${s.phase !== 'waiting' ? `<div class="log">${esc(logTxt)}</div>` : ''}</section>
       <section class="dock">
@@ -366,6 +532,9 @@
   function modal() {
     const s = st, me = s.mySeat;
     const nm = j => s.seats[j] ? esc(s.seats[j].name) : '?';
+    if (bracket && tour) return `<div class="veil" data-close="bracket"><div class="modal wide"><div class="eyebrow">Tournoi · ${esc(tour.name)}</div><h2>Le tableau</h2>
+        <div class="scroll">${bracketHTML(tour) || '<p>Le tableau apparaît au lancement.</p>'}</div>
+        <div class="btns"><button id="closebracket">Fermer</button><button id="leaveT">Quitter la table</button></div><p class="nexth">Si tu quittes la table, un bot joue à ta place ; « Rejoindre ma table » te la rend.</p></div></div>`;
     if (iosHelp) return iosModal();
     if (sheet) return `<div class="veil" data-close="sheet"><div class="modal"><div class="eyebrow">Partie</div><h2>Feuille de scores</h2>${sheetTable()}<div class="btns"><button id="closesheet">Fermer</button></div></div></div>`;
     if ((s.phase === 'bole' || s.phase === 'boleResult') && s.bole) {
@@ -400,6 +569,14 @@
         </tbody></table></div>
         <div class="tbar" style="margin-top:12px"><i></i></div>
         <p class="nexth">Main suivante dans un instant…</p></div></div>`;
+    }
+    if (s.phase === 'gameOver' && s.ranking && s.tour) {
+      const place = ['1er', '2e', '3e', '4e'];
+      return `<div class="veil"><div class="modal"><div class="eyebrow">Tournoi · ${esc(s.name)}</div><h2>${nm(s.ranking[0])} gagne la table</h2>
+        <div class="podium">${s.ranking.map((j, i) => `<div><b>${place[i]}</b><span>${nm(j)}${s.seats[j] && s.seats[j].human === false ? ' · bot' : ''}</span><span class="pts">${s.scores[j]}</span></div>`).join('')}</div>
+        ${tour && tour.state === 'done' ? `<p>Le tournoi est terminé : ${esc(tour.podium[0] || '')} remporte la soirée.</p><div class="btns"><button class="main" id="leaveT">Voir le classement final</button><button id="tview">Voir le tableau</button></div>`
+          : `<p>Attends la fin des autres tables : le tour suivant démarre tout seul et tu seras envoyé sur ta nouvelle table.</p>
+        <div class="btns"><button class="main" id="tview">Voir le tableau</button><button id="sheetbtn">Feuille de scores</button></div>`}</div></div>`;
     }
     if (s.phase === 'gameOver' && s.ranking) {
       const place = ['1er', '2e', '3e', '4e'];
@@ -446,29 +623,53 @@
   chatEl.className = 'feed'; chatEl.setAttribute('aria-live', 'polite');
   const chatForm = document.createElement('form');
   chatForm.className = 'chatbar';
-  chatForm.innerHTML = '<input id="chatin" type="text" maxlength="140" autocomplete="off" enterkeyhint="send" placeholder="Écris un message à la table…" aria-label="Message"><button class="main" type="submit">Envoyer</button><button type="button" class="ghost" id="chatx" aria-label="Fermer">✕</button>';
-  document.body.appendChild(chatForm);
+  chatForm.innerHTML = '<input id="chatin" type="text" maxlength="140" autocomplete="off" enterkeyhint="send" placeholder="Écris un message à la table…" aria-label="Message"><button class="main" type="submit">Envoyer</button>';
+  /* historique : on tire le fil vers le haut, ou on touche la bulle */
+  const chatPanel = document.createElement('div');
+  chatPanel.className = 'chatpanel';
+  chatPanel.innerHTML = '<div class="cpbox"><div class="cphd"><div><div class="eyebrow">Discussion de la table</div><small>Les 30 derniers messages</small></div><button type="button" class="ghost" id="chatx" aria-label="Fermer">✕</button></div><div class="cplist"></div></div>';
+  const chatList = chatPanel.querySelector('.cplist');
+  chatPanel.querySelector('.cpbox').appendChild(chatForm);
+  document.body.appendChild(chatPanel);
   const seenChat = new Set();
-  function addChat(m) {
-    if (!m || seenChat.has(m.id)) return;
-    seenChat.add(m.id);
+  let chatTable = null;
+  const chatRow = m => {
     const row = document.createElement('div');
-    row.className = 'msgl new';
+    row.className = 'msgl';
     const b = document.createElement('b'); b.textContent = m.name;
     const t = document.createElement('span'); t.textContent = ' ' + m.text;
     row.append(b, t);
+    return row;
+  };
+  function resetChat(tableId) {
+    chatTable = tableId; seenChat.clear();
+    chatEl.textContent = ''; chatList.textContent = '';
+  }
+  function addChat(m, quiet) {
+    if (!m || seenChat.has(m.id)) return;
+    seenChat.add(m.id);
+    const row = chatRow(m);
+    if (!quiet) row.classList.add('new');
     chatEl.appendChild(row);
-    while (chatEl.children.length > 5) chatEl.firstElementChild.remove();
-    requestAnimationFrame(() => requestAnimationFrame(() => row.classList.remove('new')));
-    setTimeout(() => row.classList.add('old'), 7000);
-    setTimeout(() => row.remove(), 8200);
-    if (st && m.seat !== st.mySeat) sfx('pop');
+    while (chatEl.children.length > 3) chatEl.firstElementChild.remove();
+    if (!quiet) requestAnimationFrame(() => requestAnimationFrame(() => row.classList.remove('new')));
+    chatList.appendChild(chatRow(m));
+    while (chatList.children.length > 30) chatList.firstElementChild.remove();
+    if (chatPanel.classList.contains('on')) chatList.scrollTop = chatList.scrollHeight;
+    if (!quiet && st && m.seat !== st.mySeat) sfx('pop');
   }
   function openChat() {
-    chatForm.classList.add('on');
+    chatPanel.classList.add('on');
+    chatList.scrollTop = chatList.scrollHeight;
     const i = chatForm.querySelector('input');
     setTimeout(() => i.focus(), 30);
   }
+  const closeChat = () => chatPanel.classList.remove('on');
+  chatEl.addEventListener('click', openChat);
+  let feedY = null;
+  chatEl.addEventListener('touchstart', e => { feedY = e.touches[0].clientY; }, { passive: true });
+  chatEl.addEventListener('touchmove', e => { if (feedY != null && feedY - e.touches[0].clientY > 30) { feedY = null; openChat(); } }, { passive: true });
+  chatPanel.addEventListener('click', e => { if (e.target === chatPanel || e.target.id === 'chatx') closeChat(); });
   chatForm.addEventListener('submit', e => {
     e.preventDefault();
     const i = chatForm.querySelector('input');
@@ -477,8 +678,7 @@
     tx.emit('chat', { text: v.slice(0, 140) });
     i.value = '';
   });
-  chatForm.addEventListener('click', e => { if (e.target.id === 'chatx') chatForm.classList.remove('on'); });
-  chatForm.addEventListener('keydown', e => { if (e.key === 'Escape') chatForm.classList.remove('on'); });
+  chatPanel.addEventListener('keydown', e => { if (e.key === 'Escape') closeChat(); });
 
   /* chat vocal pair à pair */
   const V = { on: false, muted: false, stream: null, peers: new Map(), live: new Set(), meters: new Map() };
@@ -695,6 +895,22 @@
   /* ---------- événements ---------- */
   app.addEventListener('submit', e => {
     e.preventDefault();
+    if (e.target.id === 'tcreate') {
+      const nm = (document.getElementById('tname').value || '').replace(/[<>]/g, '').trim().slice(0, 30);
+      tf.name = nm;
+      tourHidden = false;
+      return tx.emit('tour-create', { name: nm, limit: tf.limit, formula: tf.formula });
+    }
+    if (e.target.id === 'login') {
+      const nm = (document.getElementById('apseudo').value || '').replace(/[<>]/g, '').trim().slice(0, 18);
+      const pin = (document.getElementById('apin').value || '').trim();
+      if (!nm) { authErr = 'Choisis un pseudo.'; return render(); }
+      if (!/^\d{4}$/.test(pin)) { authErr = 'Le code doit faire exactement 4 chiffres.'; authName = nm; return render(); }
+      authName = nm; authErr = ''; authBusy = true;
+      if (authStep === 'create') tx.emit('auth-register', { name: nm, pin, pin2: (document.getElementById('pin2').value || '').trim() });
+      else tx.emit('auth-login', { name: nm, pin });
+      return render();
+    }
     const v = (document.getElementById('pseudo').value || '').replace(/[<>]/g, '').trim().slice(0, 18);
     if (!v) return toast('Choisis un pseudo.');
     name = v; store.set('pq_name', v);
@@ -704,6 +920,8 @@
   });
   app.addEventListener('change', e => {
     if (e.target.id === 'lim') act({ type: 'limit', value: e.target.value });
+    if (e.target.id === 'tlim') { const v = Math.round(+e.target.value); if (v >= 20 && v <= 2000) tf.limit = v; }
+    if (e.target.id === 'tname') tf.name = e.target.value;
     if (e.target.id === 'bots') act({ type: 'bots', value: e.target.checked });
   });
   app.addEventListener('click', e => {
@@ -712,10 +930,14 @@
     const d = t.dataset;
     if (d.close) {
       if (e.target !== t) return;
-      if (d.close === 'ios') iosHelp = false; else sheet = false;
+      if (d.close === 'ios') iosHelp = false; else if (d.close === 'bracket') bracket = false; else sheet = false;
       return render();
     }
     if (d.join != null) return tx.emit('join', { tableId: +d.join });
+    if (d.section) { section = d.section; if (section === 'tours') { tourHidden = true; tx.emit('tours'); } if (section === 'board') { board = null; } return render(); }
+    if (d.tjoin) { tourHidden = false; section = 'tours'; return tx.emit('tour-join', { code: d.tjoin }); }
+    if (d.tlimit) { tf.limit = +d.tlimit; const n = document.getElementById('tname'); if (n) tf.name = n.value; return render(); }
+    if (d.formula) { tf.formula = d.formula; const n = document.getElementById('tname'); if (n) tf.name = n.value; return render(); }
     if (d.invite != null) return invite(+d.invite);
     if (d.bid) return act({ type: 'bid', value: +d.bid });
     if (d.rebid) return act({ type: 'rebid', value: +d.rebid });
@@ -733,7 +955,25 @@
         else { iosHelp = true; render(); }
         return;
       case 'closeios': iosHelp = false; return render();
+      case 'home': section = 'home'; return render();
+      case 'tback':
+        if (tour && tour.state === 'waiting') { tx.emit('tour-leave'); tour = null; }
+        else tourHidden = true;
+        section = 'tours'; if (location.hash) history.replaceState(null, '', location.pathname);
+        return render();
+      case 'tinvite': return tour && shareUrl(tourLink(tour.code), 'Viens jouer au tournoi de Pique « ' + tour.name + ' » :');
+      case 'tstart': return tx.emit('tour-start');
+      case 'tview': bracket = true; return render();
+      case 'closebracket': bracket = false; return render();
+      case 'leaveT':
+        bracket = false; prevTrick = 0; selSuit = null; chosen = null;
+        if (V.on) voiceLeave(true);
+        closeChat(); tourHidden = false;
+        return tx.emit('leave');
       case 'rename': name = ''; return render();
+      case 'logout': case 'logout2': kicked = null; if (V.on) voiceLeave(true); if (auth) return tx.emit('auth-logout'); store.del('pq_tok'); token = null; return render();
+      case 'retake': if (token) { authBusy = true; kicked = null; render(); return tx.emit('auth-token', { token }); } kicked = null; return render();
+      case 'authback': authStep = 'login'; authErr = ''; authName = ''; return render();
       case 'invite': return invite(st.id);
       case 'start': case 'again': return act({ type: 'start' });
       case 'reset': return act({ type: 'reset' });
@@ -753,7 +993,7 @@
         if (playing && !backArmed) { backArmed = true; render(); setTimeout(() => { backArmed = false; if (st) render(); }, 4000); return; }
         backArmed = false; prevTrick = 0; selSuit = null; chosen = null;
         if (V.on) voiceLeave(true);
-        chatForm.classList.remove('on');
+        closeChat();
         if (location.hash) history.replaceState(null, '', location.pathname);
         return tx.emit('leave');
       }

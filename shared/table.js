@@ -8,12 +8,18 @@
   const TABLE_NAMES = ['Cotonou', 'Calavi', 'Lokossa', 'Ouidah', 'Porto-Novo', 'Parakou', 'Abomey', 'Bohicon', 'Natitingou', 'Djougou', 'Kandi', 'Grand-Popo', 'Ganvié'].map(n => 'Table ' + n);
   const TABLE_COUNT = TABLE_NAMES.length;
 
+  let statHook = null;
+  const stat = e => { try { if (statHook) statHook(e); } catch (err) { /* statistiques indisponibles */ } };
+  const setStatHook = f => { statHook = f; };
   const clean = s => String(s || '').replace(/[<>]/g, '').trim().slice(0, 18);
 
   class Table {
-    constructor(id, notify) {
+    constructor(id, notify, opts) {
+      opts = opts || {};
       this.id = id;
-      this.name = TABLE_NAMES[id] || 'Table ' + (id + 1);
+      this.name = opts.name || TABLE_NAMES[id] || 'Table ' + (id + 1);
+      this.tour = opts.tour || null; // { code, round, label } pour une table de tournoi
+      this.onFinish = null;
       this.notify = notify;
       this.limit = 100;
       this.bots = false;
@@ -54,6 +60,7 @@
     }
     clearHand() {
       this.renonces = [];
+      this.played = [];
       this.verse = null;
       this.botVerse = null;
       this.hands = [[], [], [], []];
@@ -75,6 +82,7 @@
     /* ---------- places ---------- */
     sit(clientId, name, seat) {
       name = clean(name) || 'Joueur';
+      if (this.tour && this.reservedSeat(clientId) < 0) return { ok: false, error: 'Cette table est réservée aux joueurs du tournoi.' };
       if (this.seatOf(clientId) >= 0) { this.seats[this.seatOf(clientId)].connected = true; this.changed(); return { ok: true }; }
       const mine = this.reservedSeat(clientId);
       let i = mine >= 0 ? mine : (seat != null && seat >= 0 && seat < 4 ? seat : -1);
@@ -91,7 +99,7 @@
       const i = this.seatOf(clientId);
       if (i < 0) return;
       const s = this.seats[i];
-      if (this.inGame()) { s.bot = true; s.connected = false; this.say(s.name + ' est parti, un bot joue sa main.'); }
+      if (this.inGame() || this.tour) { s.bot = true; s.connected = false; if (this.inGame()) this.say(s.name + ' est parti, un bot joue sa main.'); }
       else this.seats[i] = null;
       this.changed();
     }
@@ -102,6 +110,7 @@
       const i = this.seatOf(clientId);
       if (i < 0) return { error: 'Tu n\'es pas assis à cette table.' };
       const host = i === this.hostSeat();
+      if (this.tour && ['limit', 'bots', 'start', 'reset', 'next'].includes(a && a.type)) return { error: 'Table de tournoi : tout se lance automatiquement.' };
       switch (a && a.type) {
         case 'limit': {
           if (!host || this.inGame()) return { error: 'Seul l\'hôte règle la limite, avant la partie.' };
@@ -225,6 +234,7 @@
       }
       this.hands[i] = h.filter(c => c !== card);
       this.trick.push({ seat: i, card });
+      this.played.push({ seat: i, card });
       this.botBole = null;
       if (this.trick.length < 4) this.turn = (i + 1) % 4;
       else {
@@ -256,6 +266,7 @@
       pts.forEach((p, j) => { this.scores[j] += p; });
       this.history.push({ type: 'renonce', cheater: target, pts });
       this.verse = { id, by: i, target, found: true, trick: r.trick, lead: r.lead, card: r.card, pts };
+      stat({ type: 'renonce', cheater: this.seats[target] && this.seats[target].clientId, by: this.seats[i] && this.seats[i].clientId });
       this.say('Renonce ! ' + this.nameOf(target) + ' a joué ' + E.cardName(r.card) + ' au pli ' + r.trick + ' alors qu\'il avait du ' + E.SUIT_NAMES[r.lead] + '.');
       this.botVerse = null;
       this.phase = 'verseResult';
@@ -332,6 +343,8 @@
           this.phase = 'gameOver';
           this.tiebreak = false;
           this.say(this.nameOf(top[0]) + ' gagne la partie avec ' + max + ' points !');
+          stat({ type: 'game', players: this.seats.map((x, j) => x && x.clientId ? { id: x.clientId, score: this.scores[j], win: j === top[0] } : null).filter(Boolean) });
+          if (this.onFinish) { const f = this.onFinish; this.onFinish = null; setTimeout(() => f(this), 0); }
           return;
         }
         this.tiebreak = true;
@@ -342,7 +355,7 @@
 
     /* ---------- moteur du temps : bots, minuteries, transitions ---------- */
     advance() {
-      if (this.inGame() && this.humans() === 0) return this.schedule(() => this.toWaiting(), 180000);
+      if (!this.tour && this.inGame() && this.humans() === 0) return this.schedule(() => this.toWaiting(), 180000);
       const rnd = () => DELAY.botMin + Math.random() * (DELAY.botMax - DELAY.botMin);
       const isBot = j => this.seats[j] && this.seats[j].bot;
       if (this.botVerse && ['playing', 'trickEnd'].includes(this.phase)) {
@@ -353,8 +366,8 @@
         case 'bidding': {
           if (this.botBole != null) { const j = this.botBole; return this.schedule(() => { if (this.canBole() && !this.bole) this.doBole(j); this.botBole = null; }, DELAY.boleBot); }
           const j = this.turn;
-          if (isBot(j)) return this.schedule(() => this.doBid(j, E.botBid(this.hands[j])), rnd());
-          return this.schedule(() => this.doBid(j, E.botBid(this.hands[j])), DELAY.turn);
+          const bid = () => this.doBid(j, E.botBid(this.hands[j], this.botCtx(j)));
+          return this.schedule(bid, isBot(j) ? rnd() : DELAY.turn);
         }
         case 'confirm': return this.schedule(() => {
           if (this.surmK > 0) { this.phase = 'surmontage'; this.surmLocked = true; this.say(this.surmMsg()); }
@@ -363,7 +376,7 @@
         case 'surmontage': return this.schedule(() => { this.phase = 'playing'; }, DELAY.surm);
         case 'playing': {
           const j = this.turn;
-          const move = () => this.doPlay(j, E.botPlay(this.hands[j], this.trick, this.finalBids[j], this.won[j]));
+          const move = () => this.doPlay(j, E.botPlay(this.hands[j], this.trick, this.finalBids[j], this.won[j], this.botCtx(j)));
           return this.schedule(move, isBot(j) ? rnd() : DELAY.turn);
         }
         case 'trickEnd': return this.schedule(() => {
@@ -390,14 +403,44 @@
       }
     }
 
+    /* contexte donné aux bots pour jouer plus finement */
+    botCtx(j) {
+      return {
+        seat: j, played: this.played.slice(),
+        bids: this.finalBids ? this.finalBids.slice() : [null, null, null, null],
+        won: this.won.slice(), tricksLeft: 13 - this.tricksPlayed, prevBids: this.bids.slice()
+      };
+    }
+
+    /* lance une table de tournoi : players = [{ name, clientId, online }], complétée par des bots */
+    beginTournament(players, limit) {
+      clearTimeout(this.timer);
+      this.limit = limit;
+      this.bots = true;
+      const list = players.map(p => ({ name: clean(p.name) || 'Joueur', clientId: p.clientId, bot: !p.online, connected: !!p.online }));
+      while (list.length < 4) list.push(null);
+      E.shuffle(list);
+      this.seats = list;
+      for (let j = 0; j < 4; j++) if (!this.seats[j]) this.seats[j] = { name: this.botName(), clientId: null, bot: true, connected: true };
+      this.scores = [0, 0, 0, 0];
+      this.history = [];
+      this.dealer = Math.floor(Math.random() * 4);
+      this.log = [];
+      this.tiebreak = false;
+      this.ranking = null;
+      this.say('Tournoi : la partie commence. Objectif : ' + limit + ' points.');
+      this.startHand();
+      this.changed();
+    }
+
     /* ---------- ce que voit chaque joueur ---------- */
     view(clientId) {
       const me = this.seatOf(clientId);
       const b = this.bole;
       return {
         id: this.id, name: this.name, limit: this.limit, phase: this.phase, bots: this.bots,
-        mySeat: me, host: this.hostSeat(),
-        seats: this.seats.map((s, j) => s && { name: s.name, bot: s.bot, connected: s.connected, cards: this.hands[j].length }),
+        tour: this.tour, mySeat: me, host: this.hostSeat(),
+        seats: this.seats.map((s, j) => s && { name: s.name, bot: s.bot, human: !!s.clientId, connected: s.connected, cards: this.hands[j].length }),
         hand: me >= 0 ? this.hands[me] : [],
         legal: me >= 0 && this.phase === 'playing' && this.turn === me ? this.hands[me].slice() : [],
         bids: this.bids, finalBids: this.finalBids, surmK: this.surmK, won: this.won,
@@ -436,13 +479,168 @@
     findClient(clientId) { return this.tables.find(t => t.reservedSeat(clientId) >= 0); }
   }
 
+
+  /* ---------- Tournoi en pyramide ----------
+     Chaque « groupe » de joueurs vise un rang (lo = meilleur rang possible).
+     Un groupe assez petit joue une seule table : son classement donne les places finales.
+     Sinon il est réparti sur plusieurs tables ; à la fin du tour, la moitié haute des humains de chaque
+     table monte dans le groupe des gagnants, l'autre descend dans le groupe des perdants.
+     Les bots ne montent jamais : ils complètent seulement les tables. */
+  const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  class Tournament {
+    constructor(hub, code, opts, org) {
+      this.hub = hub;
+      this.code = code;
+      this.name = clean(opts.name) || 'Tournoi de ' + org.name;
+      this.limit = Math.max(20, Math.min(2000, Math.round(+opts.limit) || 100));
+      this.formula = opts.formula === 'three' ? 'three' : 'four';
+      this.org = org.clientId;
+      this.orgName = org.name;
+      this.players = [];
+      this.state = 'waiting';
+      this.rounds = [];
+      this.places = [];
+      this.created = Date.now();
+      this.tt = null;
+    }
+    size() { return this.formula === 'three' ? 3 : 4; }
+    nameOf(id) { const p = this.players.find(x => x.clientId === id); return p ? p.name : '?'; }
+    add(clientId, name) {
+      if (!this.players.some(p => p.clientId === clientId)) this.players.push({ clientId, name: clean(name) || 'Joueur' });
+    }
+    remove(clientId) {
+      if (this.state !== 'waiting') return;
+      this.players = this.players.filter(p => p.clientId !== clientId);
+    }
+    start() {
+      this.state = 'running';
+      const ids = E.shuffle(this.players.map(p => p.clientId));
+      this.playRound([{ players: ids, lo: 1, label: 'Départ' }]);
+    }
+    split(n) {
+      const k = Math.ceil(n / this.size());
+      const out = [];
+      for (let i = 0; i < k; i++) out.push(Math.floor(n / k) + (i < n % k ? 1 : 0));
+      return out;
+    }
+    playRound(groups) {
+      const n = this.rounds.length + 1;
+      const round = { n, groups: [] };
+      this.rounds.push(round);
+      groups.forEach(g => {
+        const final = g.players.length <= this.size();
+        const sizes = final ? [g.players.length] : this.split(g.players.length);
+        const label = final ? (g.lo === 1 ? (n === 1 ? 'Table unique' : 'Finale') : 'Places ' + g.lo + ' à ' + (g.lo + g.players.length - 1)) : g.label;
+        const grp = { lo: g.lo, label, final, tables: [] };
+        round.groups.push(grp);
+        let at = 0;
+        sizes.forEach((sz, i) => {
+          const ids = g.players.slice(at, at += sz);
+          grp.tables.push(this.makeTable(round, grp, ids, i + 1, sizes.length));
+        });
+      });
+      this.hub.sendTour(this);
+    }
+    makeTable(round, grp, ids, i, count) {
+      const hub = this.hub;
+      const id = hub.nextTableId++;
+      const title = 'Tour ' + round.n + ' · ' + grp.label + (count > 1 ? ' ' + i : '');
+      const t = new Table(id, tt => hub.push(tt), { name: title, tour: { code: this.code, round: round.n, label: grp.label, tournament: this.name } });
+      hub.tables.set(id, t);
+      const entry = { id, players: ids, done: false, ranking: null };
+      t.onFinish = () => this.tableDone(round, grp, entry, t);
+      const online = new Set([...hub.conns.values()].map(c => c.clientId));
+      const where = grp.label === 'Finale' ? 'table finale' : grp.label === 'Gagnants' ? 'table des gagnants' : grp.label === 'Perdants' ? 'table des perdants' : grp.label.toLowerCase();
+      const msg = round.n === 1 ? 'Le tournoi commence : tu joues au ' + title + '.' : 'Tu passes au tour ' + round.n + ', ' + where + '.';
+      for (const [conn, c] of hub.conns) {
+        if (!ids.includes(c.clientId)) continue;
+        const old = hub.getT(c.tableId);
+        if (old && old !== t) { hub.voiceOff(c, old); if (!old.tour) old.leave(c.clientId); }
+        c.tableId = id;
+        hub.io.send(conn, 'toast', msg);
+      }
+      t.beginTournament(ids.map(cid => ({ clientId: cid, name: this.nameOf(cid), online: online.has(cid) })), this.limit);
+      return entry;
+    }
+    tableDone(round, grp, entry, t) {
+      entry.done = true;
+      entry.scores = t.seats.map((s, j) => ({ name: s.name, clientId: s.clientId, score: t.scores[j] }));
+      entry.ranking = t.ranking.map(j => t.seats[j].clientId).filter(cid => cid && entry.players.includes(cid));
+      if (grp.final) entry.ranking.forEach((cid, k) => { this.places[grp.lo - 1 + k] = cid; });
+      else {
+        const up = Math.ceil(entry.ranking.length / 2);
+        entry.up = entry.ranking.slice(0, up);
+        entry.down = entry.ranking.slice(up);
+      }
+      if (round.groups.every(g => g.tables.every(x => x.done))) {
+        const next = [];
+        round.groups.filter(g => !g.final).forEach(g => {
+          const upper = [].concat(...g.tables.map(x => x.up));
+          const lower = [].concat(...g.tables.map(x => x.down));
+          next.push({ players: upper, lo: g.lo, label: 'Gagnants' });
+          if (lower.length) next.push({ players: lower, lo: g.lo + upper.length, label: 'Perdants' });
+        });
+        if (next.length) {
+          for (const [conn, c] of this.hub.conns) if (c.tour === this.code) this.hub.io.send(conn, 'toast', 'Tour ' + round.n + ' terminé : le tour suivant commence dans quelques secondes.');
+          setTimeout(() => this.playRound(next), Tournament.PAUSE);
+        } else { this.state = 'done'; stat({ type: 'tournoi', winner: this.places[0] }); this.hub.io.broadcast('tournaments', this.hub.tourList()); }
+      }
+      this.hub.sendTour(this);
+    }
+    touch() {
+      if (this.tt) return;
+      this.tt = setTimeout(() => { this.tt = null; this.hub.sendTour(this); }, 1000);
+    }
+    myTable(clientId) {
+      for (let r = this.rounds.length - 1; r >= 0; r--)
+        for (const g of this.rounds[r].groups) for (const e of g.tables) if (e.players.includes(clientId)) return e.done ? null : e.id;
+      return null;
+    }
+    view(clientId) {
+      const hub = this.hub;
+      return {
+        code: this.code, name: this.name, limit: this.limit, formula: this.formula,
+        orgName: this.orgName, isOrg: clientId === this.org, state: this.state,
+        players: this.players.map(p => p.name), registered: this.players.some(p => p.clientId === clientId),
+        rounds: this.rounds.map(r => ({
+          n: r.n, groups: r.groups.map(g => ({
+            label: g.label, final: g.final, lo: g.lo, tables: g.tables.map(e => {
+              const t = hub.getT(e.id);
+              const seats = e.scores || (t ? t.seats.map((s, j) => ({ name: s.name, clientId: s.clientId, score: t.scores[j] })) : []);
+              return {
+                id: e.id, done: e.done,
+                players: seats.map(s => ({ name: s.name, bot: !s.clientId, score: s.score, me: s.clientId === clientId,
+                  up: !!(e.up && e.up.includes(s.clientId)), rank: e.ranking && s.clientId ? e.ranking.indexOf(s.clientId) + 1 : 0 }))
+              };
+            })
+          }))
+        })),
+        podium: this.places.map(cid => this.nameOf(cid)),
+        myTable: this.myTable(clientId)
+      };
+    }
+    summary() { return { code: this.code, name: this.name, orgName: this.orgName, players: this.players.length, state: this.state, formula: this.formula, limit: this.limit }; }
+  }
+  Tournament.PAUSE = 5000;
+
   /* Hub : relie des connexions (sockets ou démo locale) au salon. */
   class Hub {
     constructor(io) {
       this.io = io; // { send(conn, event, data), broadcast(event, data) }
       this.conns = new Map(); // conn -> {clientId, name, tableId}
       this.lobby = new Lobby(t => this.push(t));
+      this.tables = new Map(this.lobby.tables.map(t => [t.id, t]));
+      this.nextTableId = 1000;
+      this.tours = new Map();
     }
+    getT(id) { return id == null ? null : this.tables.get(+id) || null; }
+    findClient(clientId) {
+      const all = [...this.tables.values()].filter(t => t.reservedSeat(clientId) >= 0);
+      return all.find(t => t.tour && t.inGame()) || all.find(t => t.inGame()) || all[0];
+    }
+    tourOf(clientId) { return [...this.tours.values()].reverse().find(T => T.state !== 'done' && T.players.some(p => p.clientId === clientId)); }
+    tourList() { return [...this.tours.values()].filter(T => T.state !== 'done' || Date.now() - T.created < 6 * 3600e3).map(T => T.summary()).reverse(); }
+    sendTour(T) { for (const [conn, c] of this.conns) if (c.tour === T.code) this.io.send(conn, 'tour', T.view(c.clientId)); }
     members(t) { return [...this.conns].filter(([, c]) => c.tableId === t.id && t.seatOf(c.clientId) >= 0); }
     voiceOff(c, t) {
       if (!t || !c.clientId || !t.voice.has(c.clientId)) return;
@@ -452,26 +650,30 @@
     }
     push(t) {
       for (const [conn, c] of this.conns) if (c.tableId === t.id) this.io.send(conn, 'state', t.view(c.clientId));
-      this.io.broadcast('lobby', this.lobby.summary());
+      if (t.tour) { const T = this.tours.get(t.tour.code); if (T) T.touch(); }
+      else this.io.broadcast('lobby', this.lobby.summary());
     }
     handle(conn, ev, d) {
       d = d || {};
       let c = this.conns.get(conn);
       if (!c) { c = { clientId: null, name: '', tableId: null }; this.conns.set(conn, c); }
-      const t = c.tableId != null ? this.lobby.get(c.tableId) : null;
+      const t = this.getT(c.tableId);
       switch (ev) {
         case 'hello': {
           c.clientId = String(d.clientId || '').slice(0, 40);
           c.name = clean(d.name) || 'Joueur';
           this.io.send(conn, 'lobby', this.lobby.summary());
-          const back = this.lobby.findClient(c.clientId);
+          this.io.send(conn, 'tournaments', this.tourList());
+          const T = this.tourOf(c.clientId);
+          if (T) { c.tour = T.code; this.io.send(conn, 'tour', T.view(c.clientId)); }
+          const back = this.findClient(c.clientId);
           if (back && back.inGame()) { c.tableId = back.id; back.sit(c.clientId, c.name); }
           else if (back && back.seatOf(c.clientId) >= 0) { c.tableId = back.id; this.push(back); }
           break;
         }
         case 'rename': c.name = clean(d.name) || c.name; break;
         case 'join': {
-          const nt = this.lobby.get(+d.tableId);
+          const nt = this.getT(d.tableId);
           if (!nt || !c.clientId) return;
           if (t && t !== nt) t.leave(c.clientId);
           const r = nt.sit(c.clientId, c.name, d.seat);
@@ -527,6 +729,44 @@
           this.io.send(conn, 'state', null);
           break;
         }
+        case 'tour-create': {
+          if (!c.clientId) return;
+          let code;
+          do { code = Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join(''); } while (this.tours.has(code));
+          const T = new Tournament(this, code, d, { clientId: c.clientId, name: c.name });
+          T.add(c.clientId, c.name);
+          this.tours.set(code, T);
+          c.tour = code;
+          this.sendTour(T);
+          this.io.broadcast('tournaments', this.tourList());
+          break;
+        }
+        case 'tour-join': {
+          const T = this.tours.get(String(d.code || '').toUpperCase());
+          if (!T) { this.io.send(conn, 'toast', 'Ce tournoi n\'existe plus.'); this.io.send(conn, 'tour', null); return; }
+          if (T.state === 'waiting') T.add(c.clientId, c.name);
+          c.tour = T.code;
+          this.sendTour(T);
+          this.io.broadcast('tournaments', this.tourList());
+          break;
+        }
+        case 'tour-leave': {
+          const T = this.tours.get(c.tour);
+          if (T) { T.remove(c.clientId); this.sendTour(T); this.io.broadcast('tournaments', this.tourList()); }
+          c.tour = null;
+          this.io.send(conn, 'tour', null);
+          break;
+        }
+        case 'tour-start': {
+          const T = this.tours.get(c.tour);
+          if (!T || T.org !== c.clientId) return this.io.send(conn, 'toast', 'Seul l\'organisateur lance le tournoi.');
+          if (T.state !== 'waiting') return;
+          if (T.players.length < 2) return this.io.send(conn, 'toast', 'Il faut au moins 2 joueurs inscrits.');
+          T.start();
+          this.io.broadcast('tournaments', this.tourList());
+          break;
+        }
+        case 'tours': this.io.send(conn, 'tournaments', this.tourList()); break;
         case 'act': {
           if (!t) return;
           const r = t.act(c.clientId, d);
@@ -541,12 +781,13 @@
       if (!c || c.tableId == null) return;
       const still = [...this.conns.values()].some(x => x.clientId === c.clientId);
       if (!still) {
-        const t = this.lobby.get(c.tableId);
+        const t = this.getT(c.tableId);
+        if (!t) return;
         this.voiceOff(c, t);
         t.disconnect(c.clientId);
       }
     }
   }
 
-  return { Table, Lobby, Hub, DELAY };
+  return { Table, Lobby, Hub, Tournament, DELAY, BOT_NAMES, setStatHook };
 });

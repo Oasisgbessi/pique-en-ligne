@@ -77,11 +77,6 @@ Le jeu tourne sur le port 3000 de ton téléphone. Les autres doivent être sur 
 - Si tu quittes en cours de partie, un bot garde ta place et tes points. Reviens avec le même
   téléphone et le même navigateur pour la reprendre.
 
-## Pas encore fait
-
-- Les tournois (poules et tableau final).
-- Les autres formes de triche et de dénonciation prévues pour la version 2.
-
 ## Chat, vocal et sons
 
 - **Chat écrit** : bouton bulle à côté de ton nom. Les messages défilent sur la table, nom en rouge, et s'effacent après quelques secondes.
@@ -89,3 +84,23 @@ Le jeu tourne sur le port 3000 de ton téléphone. Les autres doivent être sur 
   Limite : sans serveur relais (TURN), certains réseaux mobiles ou wifi d'entreprise peuvent bloquer la voix. Le texte, lui, marche toujours.
 - **Bruitages** : bouton haut-parleur pour couper ou remettre les sons du jeu (distribution, carte posée, pli gagné, ton tour). Ils marchent après ton premier toucher sur l'écran.
 - **Annonces** : une fois les 4 annonces faites, la partie démarre au bout de 5 secondes. Jusqu'à la première carte jouée, chacun peut encore modifier son annonce sans aucune pénalité.
+
+## Comptes joueurs
+
+- On se connecte avec un pseudo et un code à 4 chiffres. Un pseudo libre crée le compte (code tapé deux fois).
+- Le pseudo est unique (majuscules et minuscules confondues) ; les noms des bots sont réservés.
+- 5 codes faux de suite bloquent ce pseudo 10 minutes.
+- Une seule connexion à la fois : se connecter sur un autre appareil déconnecte le premier.
+- L'appareil garde une clé de session : au retour, on est reconnecté sans retaper le code. « Se déconnecter » efface cette clé.
+- Statistiques gardées d'une soirée à l'autre : parties, victoires, points, record, tournois gagnés, triches démasquées. Section « Classement » sur l'accueil.
+
+## Base de données (Neon)
+
+- Le serveur lit l'adresse de la base dans la variable d'environnement `DATABASE_URL` (réglée dans Render > Environment). Elle ne doit jamais être écrite dans le code ni partagée.
+- Les tables `players` et `sessions` sont créées toutes seules au démarrage.
+- Sans `DATABASE_URL` (tests sur ton PC), les comptes sont gardés en mémoire et disparaissent à l'arrêt du serveur.
+
+## Tournois
+
+- Accueil > Tournois : n'importe qui crée un tournoi (nom, limite, formule « 4 joueurs par table » ou « 3 joueurs + 1 bot ») et partage le lien `#tournoi-CODE`.
+- À chaque tour, la moitié haute des humains de chaque table monte chez les gagnants, le reste joue entre perdants, jusqu'à la finale et au classement complet. Les bots ne montent jamais.
