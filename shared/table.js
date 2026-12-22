@@ -193,6 +193,7 @@
         this.turn = (this.dealer + 1) % 4;
         this.phase = 'confirm';
         this.say('Toutes les annonces sont faites : la partie va bientôt démarrer.');
+        if (this.surmK > 0) { this.surmLocked = true; this.say(this.surmMsg() + ' Tu peux encore augmenter.'); }
       } else this.turn = (i + 1) % 4;
       if (this.botBole === i) this.botBole = null;
       this.changed();
@@ -228,8 +229,7 @@
       const before = this.surmK;
       this.applyBids();
       this.say(this.nameOf(i) + ' change son annonce : ' + v + '.');
-      if (this.phase === 'surmontage' && this.surmK === 0) this.phase = 'playing';
-      else if (this.phase === 'playing' && this.surmK !== before && this.surmK > 0) this.say(this.surmMsg());
+      if (this.surmK > 0) { this.surmLocked = true; if (this.surmK !== before) this.say(this.surmMsg() + ' Tu peux encore augmenter.'); }
       this.changed();
       return { ok: true };
     }
@@ -388,7 +388,7 @@
           return this.schedule(bid, isBot(j) ? rnd() : DELAY.turn);
         }
         case 'confirm': return this.schedule(() => {
-          if (this.surmK > 0) { this.phase = 'surmontage'; this.surmLocked = true; this.say(this.surmMsg()); }
+          if (this.surmK > 0) { this.phase = 'surmontage'; this.surmLocked = true; }
           else this.phase = 'playing';
         }, DELAY.confirm);
         case 'surmontage': return this.schedule(() => { this.phase = 'playing'; }, DELAY.surm);
