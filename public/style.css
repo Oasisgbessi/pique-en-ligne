@@ -350,8 +350,7 @@ button.wide{width:100%;margin:6px 0 4px}
 .lb tr.lbme td{background:#ffffff0d}
 .lb tr.lbme td:nth-child(2){color:#fff}
 
-/* ---------- plus de place pour le pli ---------- */
-.game:not(.myturn).inplay{--ch:clamp(70px,11.5vh,128px)}
+/* ---------- file de cartes, vocal, chat ---------- */
 .hand .card[data-q]::after{content:attr(data-q);position:absolute;top:5%;right:6%;width:22px;height:22px;border-radius:50%;background:#fff;color:#101010;font:800 13px/22px Manrope,sans-serif;text-align:center;box-shadow:0 2px 8px #0008}
 .hand .card.queued{box-shadow:0 0 0 2px #ffffffb0,0 10px 22px rgba(0,0,0,.5)}
 .acts .chip{text-transform:none;letter-spacing:.04em;font-size:12px}
@@ -363,46 +362,6 @@ button.unlock{min-height:38px;padding:0 12px;font-size:12px;flex:none}
 /* saisie du chat : simple barre */
 .chatbar{position:fixed;left:var(--padx);right:var(--pady);bottom:max(10px,env(safe-area-inset-bottom));z-index:46;display:none;gap:8px;padding:8px;border-radius:16px;border:1px solid var(--line2);background:#121212f2;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-shadow:var(--shadow)}
 .chatbar.on{display:flex}
-@media (max-width:600px) and (orientation:portrait){
-  :root{--tch:clamp(76px,15.5vh,128px)}
-  .opp{top:8px;padding:6px 7px;grid-template-columns:minmax(0,1fr) auto;column-gap:4px;text-align:left;justify-items:stretch;align-items:center;border-radius:13px}
-  .opp .lab{display:none}
-  .opp .nmrow{justify-content:flex-start}
-  .opp b{margin-top:0;font-size:13px}
-  .opp .sc{font-size:14px;margin-top:0}
-  .opp small{font-size:10px;margin-top:2px}
-  .opp .verse{position:absolute;right:4px;bottom:-13px;margin:0;min-height:24px;height:24px;width:24px;padding:0;border-radius:50%;background:#2a0f12;z-index:4}
-  .opp .verse span{display:none}
-  .opp .vdeaf{width:20px;height:20px;margin-left:2px}
-  .opp .tbar{margin-top:4px}
-  .tc{top:57%}
-  .at-b{transform:translate(0,40%)}.at-t{transform:translate(0,-40%)}.at-l{transform:translate(-78%,0) rotate(-6deg)}.at-r{transform:translate(78%,0) rotate(6deg)}
-  .log{bottom:5px;font-size:10.5px}
-  .dock{gap:7px;padding-top:8px}
-  .me{flex-wrap:nowrap;gap:6px}
-  .mine{flex:1 1 auto;padding:6px 10px;gap:8px}
-  .mine .lab{display:none}
-  .mine b{margin-top:0}
-  .mine .sc{font-size:19px}
-  .me .bole{padding:0 10px;min-height:38px;font-size:11px}
-  .tools{gap:4px}
-  .ic{width:34px;min-width:34px;height:34px;min-height:34px;border-radius:11px}
-  .tabs button{min-height:36px}
-  .feed{bottom:22px}
-}
-@media (orientation:landscape) and (max-height:520px){
-  :root{--tch:clamp(56px,19vh,96px)}
-  .game:not(.myturn).inplay{--ch:clamp(56px,18vh,104px)}
-  .opp{padding:5px 7px;width:clamp(96px,17vw,132px);grid-template-columns:minmax(0,1fr) auto;column-gap:4px;text-align:left;justify-items:stretch;align-items:center;border-radius:12px}
-  .opp .lab{display:none}
-  .opp .nmrow{justify-content:flex-start}
-  .opp b{margin-top:0;font-size:12.5px}
-  .opp .sc{font-size:13px;margin-top:0}
-  .opp small{font-size:10px;margin-top:1px}
-  .opp .verse{position:absolute;right:4px;bottom:-12px;margin:0;min-height:22px;height:22px;width:22px;padding:0;border-radius:50%;background:#2a0f12;z-index:4}
-  .opp .verse span{display:none}
-  .opp .vdeaf{width:18px;height:18px;margin-left:2px}
-  .o-l{left:8px;top:8px;transform:none}.o-r{right:8px;top:8px;transform:none}.o-t{top:8px}
-  .tc{top:58%}
-  .at-b{transform:translate(0,36%)}.at-t{transform:translate(0,-36%)}.at-l{transform:translate(-70%,0) rotate(-6deg)}.at-r{transform:translate(70%,0) rotate(6deg)}
-}
+/* toasts en haut pour ne jamais couvrir la main */
+#toast{bottom:auto!important;top:calc(env(safe-area-inset-top,0px) + 68px)!important}
+@media (max-width:420px){.opp .verse{padding:0 8px;min-height:30px;font-size:11px}.opp .vdeaf{width:22px;height:22px}}

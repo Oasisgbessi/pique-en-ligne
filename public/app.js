@@ -372,7 +372,7 @@
         <div class="lab">${seatLab(j)}${j === s.dealer && s.phase !== 'waiting' ? ' · donne' : ''}</div>
         <div class="nmrow"><b>${nm(j)}</b>${vmic(j)}</div><span class="sc">${s.scores[j]}</span>
         <small>${line(j) || '&nbsp;'}</small>
-        ${s.canVerse ? `<button class="verse" data-verse="${j}" aria-label="Verser contre ${nm(j)}" title="Verser contre ${nm(j)}">${ic('flag', 12)}<span>Verser</span></button>` : ''}
+        ${s.canVerse ? `<button class="verse" data-verse="${j}" aria-label="Verser contre ${nm(j)}" title="Verser contre ${nm(j)}">Verser</button>` : ''}
         ${turn && !p.bot ? '<div class="tbar"><i></i></div>' : ''}</div>`;
     };
 
@@ -403,11 +403,13 @@
       acts.push(`<div class="bidgrid rebid"><span class="lab">${s.surmLocked ? 'Surmontage acquis · tu peux seulement augmenter' : 'Modifier mon annonce'} · actuelle ${cur}</span>${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(v => `<button data-rebid="${v}" class="${v === cur ? 'on' : ''}" ${v < (s.rebidMin || 2) ? 'disabled' : ''}>${v}</button>`).join('')}</div>`);
     }
     const playing = ['playing', 'trickEnd'].includes(s.phase) && me >= 0;
+    const myLead = me >= 0 && ((s.phase === 'playing' && s.turn === me && !s.trick.length) || (s.phase === 'trickEnd' && s.trickWinner === me));
     if (qmode && playing) {
-      acts.push(`<span class="say"><i>Aligner :</i> touche tes cartes dans l'ordre${qsel.length ? ' (' + qsel.length + ')' : ''}.</span><button class="main" id="q-ok" ${qsel.length ? '' : 'disabled'}>Valider</button><button id="q-cancel">Annuler</button>`);
+      acts.push(`<span class="say"><i>Abattre :</i> choisis tes cartes dans l'ordre${qsel.length ? ' (' + qsel.length + ')' : ''} : elles partiront une par une à chaque pli que tu entames.</span><button class="main" id="q-ok" ${qsel.length ? '' : 'disabled'}>Abattre</button><button id="q-cancel">Annuler</button>`);
     } else {
       if (myPlay()) acts.push(chosen && s.legal.includes(chosen) ? `<button class="main" id="play">Jouer ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> Touche une carte deux fois.</span>`);
-      if (playing && s.hand.length > 1) acts.push((s.myQueue && s.myQueue.length) ? `<span class="chip">File : ${s.myQueue.length}</span><button id="q-clear">Vider</button>` : `<button id="q-start" title="Choisir plusieurs cartes qui partiront toutes seules, dans l'ordre">Aligner</button>`);
+      if (playing && s.hand.length > 1 && s.myQueue && s.myQueue.length) acts.push(`<span class="chip">Série : ${s.myQueue.length}</span><button id="q-clear">Arrêter</button>`);
+      else if (playing && s.hand.length > 1 && myLead) acts.push(`<button id="q-start" title="Choisis tes cartes dans l'ordre : elles partiront une par une à chaque pli que tu entames">Abattre</button>`);
     }
 
     const counts = { S: 0, H: 0, C: 0, D: 0 };
@@ -536,7 +538,7 @@
   handEl.addEventListener('pointerdown', e => {
     const b = e.target.closest('[data-card]');
     press = b ? { c: b.dataset.card, x: e.clientX, y: e.clientY, id: e.pointerId, long: false } : null;
-    if (press && st && ['playing', 'trickEnd'].includes(st.phase) && st.hand.length > 1 && !qmode) {
+    if (press && st && st.hand.length > 1 && !qmode && ((st.phase === 'playing' && st.turn === st.mySeat && !st.trick.length) || (st.phase === 'trickEnd' && st.trickWinner === st.mySeat))) {
       const pr = press;
       pr.t = setTimeout(() => { if (press !== pr) return; pr.long = true; qmode = true; qsel = [pr.c]; chosen = null; if (navigator.vibrate) navigator.vibrate(15); renderTable(); }, 550);
     }
@@ -1081,8 +1083,8 @@
       case 't-unlock': try { const ctx = audioCtx(); if (ctx) ctx.resume(); } catch (e) { /* rien */ } return playAll();
       case 'q-start': qmode = true; qsel = []; chosen = null; return renderTable();
       case 'q-cancel': qmode = false; qsel = []; return renderTable();
-      case 'q-ok': act({ type: 'queue', cards: qsel }); toast(qsel.length ? qsel.length + ' carte' + (qsel.length > 1 ? 's' : '') + ' alignée' + (qsel.length > 1 ? 's' : '') + ' : elles partiront toutes seules à ton tour.' : 'File vidée.'); qmode = false; qsel = []; return renderTable();
-      case 'q-clear': act({ type: 'queue', cards: [] }); return toast('File vidée.');
+      case 'q-ok': act({ type: 'queue', cards: qsel }); toast(qsel.length ? qsel.length + ' carte' + (qsel.length > 1 ? 's' : '') + ' abattue' + (qsel.length > 1 ? 's' : '') + ' : elles partent une par une.' : 'Série arrêtée.'); qmode = false; qsel = []; return renderTable();
+      case 'q-clear': act({ type: 'queue', cards: [] }); return toast('Série arrêtée.');
       case 't-sound': return toggleSound();
       case 'play': if (chosen) playCard(chosen); return;
       case 'vok': return act({ type: 'vote', value: 'ok' });

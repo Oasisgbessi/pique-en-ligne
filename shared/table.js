@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'));
   else root.PiqueTable = factory(root.PiqueEngine);
 })(typeof self !== 'undefined' ? self : this, function (E) {
-  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 3000, boleBot: 1800, verse: 5000, botVerse: 1400, confirm: 5000, queue: 500 };
+  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 3000, boleBot: 1800, verse: 5000, botVerse: 1400, confirm: 5000, queue: 600 };
   const BOT_NAMES = ['Kodjo', 'Afi', 'Sènan', 'Yao', 'Ablavi', 'Dossou', 'Koffi', 'Mawuena', 'Rachida', 'Fifamè'];
   const TABLE_NAMES = ['Cotonou', 'Calavi', 'Lokossa', 'Ouidah', 'Porto-Novo', 'Parakou', 'Abomey', 'Bohicon', 'Natitingou', 'Djougou', 'Kandi', 'Grand-Popo', 'Ganvié'].map(n => 'Table ' + n);
   const TABLE_COUNT = TABLE_NAMES.length;
@@ -151,7 +151,10 @@
         case 'queue': {
           const h = this.hands[i] || [];
           const list = [...new Set(Array.isArray(a.cards) ? a.cards.map(String) : [])].filter(c => h.includes(c)).slice(0, 13);
+          const leading = (this.phase === 'playing' && this.turn === i && this.trick.length === 0) || (this.phase === 'trickEnd' && this.lastTrick && this.lastTrick.winner === i);
+          if (list.length && !leading) return { error: 'Tu ne peux abattre tes cartes que lorsque c\'est à toi d\'entamer.' };
           this.queues[i] = list;
+          if (list.length) this.say(this.nameOf(i) + ' abat ' + list.length + ' carte' + (list.length > 1 ? 's' : '') + '.');
           break;
         }
         case 'bole': return this.doBole(i);
@@ -255,6 +258,7 @@
         this.lastTrick = { cards: this.trick.slice(), winner: w };
         this.turn = w;
         this.phase = 'trickEnd';
+        this.queues.forEach((q, j) => { if (j !== w && q.length) { this.queues[j] = []; this.note(j, 'Série interrompue : ' + this.nameOf(w) + ' a pris le pli.'); } });
       }
       this.changed();
       return { ok: true };
@@ -391,7 +395,8 @@
         case 'playing': {
           const j = this.turn;
           const q = this.queues[j];
-          if (!isBot(j) && q && q.length) {
+          if (!isBot(j) && q && q.length && this.trick.length) { /* la série ne joue qu'en entame */ }
+          else if (!isBot(j) && q && q.length) {
             while (q.length && !this.hands[j].includes(q[0])) q.shift();
             if (q.length) {
               const c = q[0];
