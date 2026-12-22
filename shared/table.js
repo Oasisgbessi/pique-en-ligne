@@ -101,7 +101,7 @@
       const s = this.seats[i];
       if (this.inGame() || this.tour) {
         s.bot = true; s.connected = false;
-        if (!this.tour && this.humans() === 0 && !lost) { this.say(s.name + ' a quitté : plus personne à table, la partie est arrêtée.'); this.toWaiting(); this.changed(); return; }
+        if (!this.tour && this.humans() === 0) { this.say(s.name + (lost ? ' a perdu la connexion' : ' a quitté') + ' : plus aucun joueur à table, la partie est fermée.'); this.toWaiting(); this.changed(); return; }
         if (this.inGame()) this.say(s.name + (lost ? ' a perdu la connexion.' : ' est parti, un bot joue sa main.'));
       }
       else this.seats[i] = null;
