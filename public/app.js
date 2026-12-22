@@ -47,7 +47,7 @@
     st = s;
     if (s && s.verse && s.verse.id !== lastVerseId) {
       const v = s.verse, n = j => s.seats[j] ? s.seats[j].name : '?';
-      if (st && st.id === s.id && !v.found) toast(n(v.by) + ' a versé contre ' + n(v.target) + ' : rien à signaler, le jeu continue.');
+      if (st && st.id === s.id && !v.found) toast(n(v.by) + ' a versé contre ' + n(v.target) + ' à tort : -10 pour ' + n(v.by) + ', le jeu continue.');
       lastVerseId = v.id;
     }
     if (s && !s.verse) lastVerseId = 0;
@@ -100,7 +100,7 @@
       <div class="box"><div class="lab">Format</div><h3>Chacun pour soi</h3><p>Quatre joueurs, pas d'équipe. Le pique est l'atout et peut sortir dès le premier pli.</p></div>
       <div class="box"><div class="lab">Annonces</div><h3>Annonce et surmontage</h3><p>On annonce au moins 2 plis. S'il reste 4 plis ou plus en l'air sur 13, tout le monde monte d'un pli, jusqu'à ce qu'il en reste moins de 4.</p></div>
       <div class="box"><div class="lab">Jeu bolé</div><h3>7 cartes ou aucun pique</h3><p>Tu peux déclarer bolé. Tes cartes s'affichent, et si personne ne verse contre toi, on redistribue.</p></div>
-      <div class="box"><div class="lab">Triche</div><h3>Verser contre un tricheur</h3><p>Faux bolé dénoncé : le tricheur prend -20 et la main reprend. Renonce (ne pas fournir alors qu'on a la couleur) : si un joueur verse pendant la main, le tricheur perd 10 fois son annonce, les autres gagnent 10 fois la leur, et on redistribue. Personne ne verse : la triche passe. Verser à tort n'est pas pénalisé.</p></div>
+      <div class="box"><div class="lab">Triche</div><h3>Verser contre un tricheur</h3><p>Faux bolé dénoncé : le tricheur prend -20 et la main reprend. Renonce (ne pas fournir alors qu'on a la couleur) : si un joueur verse pendant la main, le tricheur perd 10 fois son annonce, les autres gagnent 10 fois la leur, et on redistribue. Personne ne verse : la triche passe. Verser à tort coûte -10 à celui qui verse.</p></div>
       <div class="box"><div class="lab">Barème · annonce de 2</div><div class="scale">
         ${[[1, -20], [2, 22], [3, 23], [4, 24], [5, -20]].map(([t, p]) => `<div><span>${t} pli${t > 1 ? 's' : ''}</span><i class="${p < 0 ? 'n' : ''}" style="width:${Math.abs(p) / 24 * 100}%"></i><b>${p > 0 ? '+' : ''}${p}</b></div>`).join('')}
       </div></div>
@@ -372,7 +372,7 @@
       const b = s.bole, dn = nm(b.seat);
       let body = '';
       if (b.result === 'accepte') body = `<p class="verdict">Personne n'a versé contre ${dn}. La main est annulée, on redistribue.</p>`;
-      else if (b.result === 'valable') body = `<p class="verdict">L'arbitre a vérifié : le jeu est bien bolé (${esc(b.reason)}). Pas de pénalité, on redistribue.</p>`;
+      else if (b.result === 'valable') body = `<p class="verdict">L'arbitre a vérifié : le jeu est bien bolé (${esc(b.reason)}). ${b.penalty ? '-10 pour ' + b.penalty.map((p, j) => p < 0 ? nm(j) : null).filter(Boolean).join(' et ') + ', qui a versé à tort. ' : ''}On redistribue.</p>`;
       else if (b.result === 'triche') body = `<p class="verdict bad">Triche ! ${dn} n'avait pas de jeu bolé : ${dn} prend -20. La main reprend là où elle en était.</p>`;
       else if (b.seat === me) body = `<p>Les autres examinent tes cartes. Si personne ne verse contre toi, on redistribue.</p><div class="tbar" style="margin-top:10px"><i class="bb"></i></div>`;
       else if (!b.votes[me]) body = `<p>Regarde bien ses cartes. Le jeu est-il vraiment bolé : 7 cartes d'une même famille, ou aucun pique ?</p>
@@ -417,7 +417,7 @@
     const cell = (p, extra) => `<td class="${p > 0 ? 'p' : 'n'}">${extra}${p > 0 ? '+' : ''}${p}</td>`;
     let n = 0;
     return `<div class="scroll"><table><thead><tr><th>Main</th>${[0, 1, 2, 3].map(j => `<th>${nm(j)}</th>`).join('')}</tr></thead><tbody>
-      ${s.history.map(h => `<tr><td>${h.type === 'triche' ? 'Faux bolé' : h.type === 'renonce' ? 'Renonce' : ++n}</td>${h.pts.map((p, j) => cell(p, h.type === 'main' ? `<small>${h.bids[j]}/${h.won[j]}</small> ` : '')).join('')}</tr>`).join('')}
+      ${s.history.map(h => `<tr><td>${h.type === 'triche' ? 'Faux bolé' : h.type === 'renonce' ? 'Renonce' : h.type === 'verseTort' ? 'Versé à tort' : ++n}</td>${h.pts.map((p, j) => cell(p, h.type === 'main' ? `<small>${h.bids[j]}/${h.won[j]}</small> ` : '')).join('')}</tr>`).join('')}
       </tbody><tfoot><tr><td>Total</td>${s.scores.map(x => `<td>${x}</td>`).join('')}</tr></tfoot></table></div>
       <p style="font-size:13px;margin-top:8px">Chaque case : annonce / plis faits, puis les points.</p>`;
   }

@@ -244,8 +244,10 @@
       const r = this.renonces.find(x => x.seat === target);
       const id = (this.verse ? this.verse.id : 0) + 1;
       if (!r) {
-        this.verse = { id, by: i, target, found: false };
-        this.say(this.nameOf(i) + ' verse contre ' + this.nameOf(target) + ' : rien à signaler, le jeu continue.');
+        this.verse = { id, by: i, target, found: false, penalty: -10 };
+        this.scores[i] -= 10;
+        this.history.push({ type: 'verseTort', by: i, pts: [0, 1, 2, 3].map(j => (j === i ? -10 : 0)) });
+        this.say(this.nameOf(i) + ' verse contre ' + this.nameOf(target) + ' à tort : -10 pour ' + this.nameOf(i) + ', le jeu continue.');
         this.changed();
         return { ok: true };
       }
@@ -293,7 +295,12 @@
         this.say('Personne ne conteste : on redistribue.');
       } else if (reason) {
         b.result = 'valable';
-        this.say('L\'arbitre vérifie : bolé valable (' + reason + '). On redistribue.');
+        const wrong = Object.keys(b.votes).filter(j => b.votes[j] === 'denonce').map(Number);
+        const pts = [0, 1, 2, 3].map(j => (wrong.includes(j) ? -10 : 0));
+        wrong.forEach(j => { this.scores[j] -= 10; });
+        b.penalty = pts;
+        this.history.push({ type: 'verseTort', by: wrong[0], pts });
+        this.say('L\'arbitre vérifie : bolé valable (' + reason + '). -10 pour ' + wrong.map(j => this.nameOf(j)).join(' et ') + ', qui a versé à tort. On redistribue.');
       } else {
         b.result = 'triche';
         const pts = [0, 1, 2, 3].map(j => (j === b.seat ? -20 : 0));
