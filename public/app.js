@@ -224,8 +224,8 @@
     if (s.phase === 'bidding' && s.turn === me) {
       acts.push(`<div class="bidgrid"><span class="lab">Ton annonce · combien de plis ?</span>${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(v => `<button data-bid="${v}">${v}</button>`).join('')}</div>`);
     } else if (s.canRebid) {
-      const cur = s.bids[me];
-      acts.push(`<div class="bidgrid rebid"><span class="lab">Modifier mon annonce · actuelle ${cur}</span>${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(v => `<button data-rebid="${v}" class="${v === cur ? 'on' : ''}">${v}</button>`).join('')}</div>`);
+      const cur = s.surmLocked && s.finalBids ? s.finalBids[me] : s.bids[me];
+      acts.push(`<div class="bidgrid rebid"><span class="lab">${s.surmLocked ? 'Surmontage acquis · tu peux seulement augmenter' : 'Modifier mon annonce'} · actuelle ${cur}</span>${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(v => `<button data-rebid="${v}" class="${v === cur ? 'on' : ''}" ${v < (s.rebidMin || 2) ? 'disabled' : ''}>${v}</button>`).join('')}</div>`);
     }
     if (myPlay()) {
       acts.push(chosen && s.legal.includes(chosen) ? `<button class="main" id="play">Jouer ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> Touche une carte, puis touche-la encore pour la jouer.</span>`);

@@ -59,6 +59,7 @@
       this.bids = [null, null, null, null];
       this.finalBids = null;
       this.surmK = 0;
+      this.surmLocked = false;
       this.won = [0, 0, 0, 0];
       this.trick = [];
       this.lastTrick = null;
@@ -187,6 +188,15 @@
       if (!this.canRebid()) return { error: 'On ne peut plus changer d\'annonce : la première carte est jouée.' };
       if (this.seats[i].bot || this.bids[i] == null) return { error: 'Impossible de modifier cette annonce.' };
       if (!(v >= E.MIN_BID && v <= E.MAX_BID)) return { error: 'Annonce entre 2 et 13.' };
+      if (this.surmLocked) {
+        const cur = this.finalBids[i];
+        if (v === cur) return { ok: true };
+        if (v < cur) return { error: 'Après le surmontage, tu peux seulement augmenter ton annonce.' };
+        this.finalBids[i] = v;
+        this.say(this.nameOf(i) + ' monte son annonce à ' + v + '.');
+        this.changed();
+        return { ok: true };
+      }
       if (v === this.bids[i]) return { ok: true };
       this.bids[i] = v;
       const before = this.surmK;
@@ -339,7 +349,7 @@
           return this.schedule(() => this.doBid(j, E.botBid(this.hands[j])), DELAY.turn);
         }
         case 'confirm': return this.schedule(() => {
-          if (this.surmK > 0) { this.phase = 'surmontage'; this.say(this.surmMsg()); }
+          if (this.surmK > 0) { this.phase = 'surmontage'; this.surmLocked = true; this.say(this.surmMsg()); }
           else this.phase = 'playing';
         }, DELAY.confirm);
         case 'surmontage': return this.schedule(() => { this.phase = 'playing'; }, DELAY.surm);
@@ -388,6 +398,7 @@
         tricksPlayed: this.tricksPlayed,
         turn: this.turn, dealer: this.dealer, canBole: this.canBole() && me >= 0,
         canRebid: me >= 0 && this.canRebid() && this.bids[me] != null,
+        surmLocked: !!this.surmLocked, rebidMin: me >= 0 && this.surmLocked && this.finalBids ? this.finalBids[me] : 2,
         chat: this.chat.slice(-30),
         voice: this.seats.map(s => !!(s && !s.bot && this.voice.has(s.clientId))),
         remaining: Math.max(0, this.deadline - Date.now()),
