@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./engine.js'));
   else root.PiqueTable = factory(root.PiqueEngine);
 })(typeof self !== 'undefined' ? self : this, function (E) {
-  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 3000, boleBot: 1800, verse: 5000, botVerse: 1400, confirm: 5000 };
+  const DELAY = { turn: 40000, botMin: 800, botMax: 1600, trick: 1400, bole: 20000, boleVote: 1400, boleResult: 5000, surm: 2600, handEnd: 3000, boleBot: 1800, verse: 5000, botVerse: 1400, confirm: 5000, queue: 500 };
   const BOT_NAMES = ['Kodjo', 'Afi', 'Sènan', 'Yao', 'Ablavi', 'Dossou', 'Koffi', 'Mawuena', 'Rachida', 'Fifamè'];
   const TABLE_NAMES = ['Cotonou', 'Calavi', 'Lokossa', 'Ouidah', 'Porto-Novo', 'Parakou', 'Abomey', 'Bohicon', 'Natitingou', 'Djougou', 'Kandi', 'Grand-Popo', 'Ganvié'].map(n => 'Table ' + n);
   const TABLE_COUNT = TABLE_NAMES.length;
@@ -61,6 +61,8 @@
     clearHand() {
       this.renonces = [];
       this.played = [];
+      this.queues = [[], [], [], []];
+      if (!this.notes) { this.notes = [null, null, null, null]; this.noteSeq = 0; }
       this.verse = null;
       this.botVerse = null;
       this.hands = [[], [], [], []];
@@ -101,6 +103,7 @@
       const s = this.seats[i];
       if (this.inGame() || this.tour) {
         s.bot = true; s.connected = false;
+        if (this.queues) this.queues[i] = [];
         if (!this.tour && this.humans() === 0) { this.say(s.name + (lost ? ' a perdu la connexion' : ' a quitté') + ' : plus aucun joueur à table, la partie est fermée.'); this.toWaiting(); this.changed(); return; }
         if (this.inGame()) this.say(s.name + (lost ? ' a perdu la connexion.' : ' est parti, un bot joue sa main.'));
       }
@@ -145,6 +148,12 @@
         case 'bid': return this.doBid(i, a.value);
         case 'rebid': return this.doRebid(i, a.value);
         case 'play': return this.doPlay(i, a.card);
+        case 'queue': {
+          const h = this.hands[i] || [];
+          const list = [...new Set(Array.isArray(a.cards) ? a.cards.map(String) : [])].filter(c => h.includes(c)).slice(0, 13);
+          this.queues[i] = list;
+          break;
+        }
         case 'bole': return this.doBole(i);
         case 'vote': return this.doVote(i, a.value);
         case 'verse': return this.doVerse(i, a.target);
@@ -222,17 +231,16 @@
       return { ok: true };
     }
 
-    doPlay(i, card) {
+    note(i, text) { this.notes[i] = { id: ++this.noteSeq, text }; }
+    doPlay(i, card, auto) {
       if (this.phase !== 'playing' || this.turn !== i) return { error: 'Ce n\'est pas ton tour.' };
       const h = this.hands[i];
       if (!h.includes(card)) return { error: 'Carte introuvable.' };
-      if (this.trick.length) {
-        const lead = E.suitOf(this.trick[0].card);
-        if (E.suitOf(card) !== lead && h.some(c => E.suitOf(c) === lead))
-          this.renonces.push({ seat: i, trick: this.tricksPlayed + 1, lead, card });
-      }
-      /* preuve visible : il rejoue une couleur à laquelle il a renoncé */
-      if (this.renonces.some(r => r.seat === i && r.lead === E.suitOf(card) && r.card !== card)) {
+      if (!auto && this.queues[i].length) this.queues[i] = [];
+      const fault = E.faultOf(h, this.trick, card);
+      if (fault) this.renonces.push(Object.assign({ seat: i, trick: this.tricksPlayed + 1, card }, fault));
+      /* preuve visible : il rejoue une couleur à laquelle il a renoncé, ou montre un pique plus fort qu'il n'a pas mis */
+      if (this.renonces.some(r => r.seat === i && r.card !== card && (r.kind === 'surm' ? E.suitOf(card) === 'S' && E.rankOf(card) > r.top : r.lead === E.suitOf(card)))) {
         const bots = [0, 1, 2, 3].filter(j => j !== i && this.seats[j].bot && Math.random() < 0.6);
         if (bots.length && !this.botVerse) this.botVerse = { by: bots[0], target: i };
       }
@@ -269,9 +277,11 @@
       const pts = [0, 1, 2, 3].map(j => (j === target ? -10 : 10) * this.finalBids[j]);
       pts.forEach((p, j) => { this.scores[j] += p; });
       this.history.push({ type: 'renonce', cheater: target, pts });
-      this.verse = { id, by: i, target, found: true, trick: r.trick, lead: r.lead, card: r.card, pts };
+      this.verse = { id, by: i, target, found: true, trick: r.trick, lead: r.lead, card: r.card, kind: r.kind || 'renonce', higher: r.higher || null, pts };
       stat({ type: 'renonce', cheater: this.seats[target] && this.seats[target].clientId, by: this.seats[i] && this.seats[i].clientId });
-      this.say('Renonce ! ' + this.nameOf(target) + ' a joué ' + E.cardName(r.card) + ' au pli ' + r.trick + ' alors qu\'il avait du ' + E.SUIT_NAMES[r.lead] + '.');
+      this.say(r.kind === 'surm'
+        ? 'Faute ! ' + this.nameOf(target) + ' n\'a pas surmonté à pique au pli ' + r.trick + ' alors qu\'il avait ' + E.cardName(r.higher) + '.'
+        : 'Renonce ! ' + this.nameOf(target) + ' a joué ' + E.cardName(r.card) + ' au pli ' + r.trick + ' alors qu\'il avait du ' + E.SUIT_NAMES[r.lead] + '.');
       this.botVerse = null;
       this.phase = 'verseResult';
       this.changed();
@@ -380,6 +390,17 @@
         case 'surmontage': return this.schedule(() => { this.phase = 'playing'; }, DELAY.surm);
         case 'playing': {
           const j = this.turn;
+          const q = this.queues[j];
+          if (!isBot(j) && q && q.length) {
+            while (q.length && !this.hands[j].includes(q[0])) q.shift();
+            if (q.length) {
+              const c = q[0];
+              if (E.legalPlays(this.hands[j], this.trick).includes(c)) return this.schedule(() => { q.shift(); this.doPlay(j, c, true); }, DELAY.queue);
+              const f = E.faultOf(this.hands[j], this.trick, c);
+              this.queues[j] = [];
+              this.note(j, f && f.kind === 'surm' ? 'File annulée : il faut surmonter à pique.' : 'File annulée : il faut fournir à ' + E.SUIT_NAMES[E.suitOf(this.trick[0].card)] + '.');
+            }
+          }
           const move = () => this.doPlay(j, E.botPlay(this.hands[j], this.trick, this.finalBids[j], this.won[j], this.botCtx(j)));
           return this.schedule(move, isBot(j) ? rnd() : DELAY.turn);
         }
@@ -455,6 +476,7 @@
         canRebid: me >= 0 && this.canRebid() && this.bids[me] != null,
         surmLocked: !!this.surmLocked, rebidMin: me >= 0 && this.surmLocked && this.finalBids ? this.finalBids[me] : 2,
         chat: this.chat.slice(-30),
+        myQueue: me >= 0 && this.queues ? this.queues[me] : [], note: me >= 0 && this.notes ? this.notes[me] : null,
         voice: this.seats.map(s => !!(s && !s.bot && this.voice.has(s.clientId))),
         remaining: Math.max(0, this.deadline - Date.now()),
         scores: this.scores, history: this.history, log: this.log.slice(-4),
@@ -647,6 +669,7 @@
     sendTour(T) { for (const [conn, c] of this.conns) if (c.tour === T.code) this.io.send(conn, 'tour', T.view(c.clientId)); }
     members(t) { return [...this.conns].filter(([, c]) => c.tableId === t.id && t.seatOf(c.clientId) >= 0); }
     voiceOff(c, t) {
+      if (c) c.inVoice = false;
       if (!t || !c.clientId || !t.voice.has(c.clientId)) return;
       t.voice.delete(c.clientId);
       const seat = t.reservedSeat(c.clientId);
@@ -679,7 +702,7 @@
         case 'join': {
           const nt = this.getT(d.tableId);
           if (!nt || !c.clientId) return;
-          if (t && t !== nt) t.leave(c.clientId);
+          if (t && t !== nt) { this.voiceOff(c, t); t.leave(c.clientId); }
           const r = nt.sit(c.clientId, c.name, d.seat);
           if (r.ok) { c.tableId = nt.id; this.push(nt); } else this.io.send(conn, 'toast', r.error);
           break;
@@ -710,6 +733,7 @@
             this.io.send(m, 'voice-joined', { seat });
           }
           t.voice.add(c.clientId);
+          c.inVoice = true;
           this.io.send(conn, 'voice-peers', { seats: [...new Set(others)] });
           this.push(t);
           break;
@@ -784,6 +808,7 @@
       this.conns.delete(conn);
       if (!c || c.tableId == null) return;
       const still = [...this.conns.values()].some(x => x.clientId === c.clientId);
+      if (c.inVoice) { const tv = this.getT(c.tableId); if (tv) { this.voiceOff(c, tv); this.push(tv); } }
       if (!still) {
         const t = this.getT(c.tableId);
         if (!t) return;

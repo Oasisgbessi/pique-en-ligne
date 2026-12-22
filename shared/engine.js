@@ -61,11 +61,32 @@
   }
 
   /* On doit fournir la couleur demandée si on peut. Pique jouable dès le premier pli. */
+  /* Fournir la couleur demandée si on peut. Surmontage à pique obligatoire : dès qu'un pique est déjà
+     dans le pli (entame ou coupe), qui joue pique doit jouer plus fort que le plus fort posé s'il le peut.
+     Sans la couleur demandée, on n'est pas obligé de couper. */
+  const topSpade = trick => Math.max(0, ...trick.filter(t => suitOf(t.card) === 'S').map(t => rankOf(t.card)));
   function legalPlays(hand, trick) {
     if (!trick.length) return hand.slice();
     const lead = suitOf(trick[0].card);
     const f = hand.filter(c => suitOf(c) === lead);
-    return f.length ? f : hand.slice();
+    const top = topSpade(trick);
+    const spades = hand.filter(c => suitOf(c) === 'S');
+    const up = top ? spades.filter(c => rankOf(c) > top) : spades;
+    if (f.length) {
+      if (lead === 'S') return up.length ? up : f;
+      return f;
+    }
+    if (!top || !up.length) return hand.slice();
+    return hand.filter(c => suitOf(c) !== 'S').concat(up);
+  }
+  /* Faute d'une carte : null, ou { kind: 'renonce' | 'surm', ... } */
+  function faultOf(hand, trick, card) {
+    if (!trick.length || legalPlays(hand, trick).includes(card)) return null;
+    const lead = suitOf(trick[0].card);
+    if (suitOf(card) !== lead && hand.some(c => suitOf(c) === lead)) return { kind: 'renonce', lead };
+    const top = topSpade(trick);
+    const up = hand.filter(c => suitOf(c) === 'S' && rankOf(c) > top).sort((a, b) => rankOf(b) - rankOf(a));
+    return { kind: 'surm', lead, top, higher: up[0] };
   }
 
   function trickWinner(trick) {
@@ -269,7 +290,7 @@
 
   return {
     SUITS, SUIT_NAMES, MIN_BID, MAX_BID,
-    suitOf, rankOf, rankLabel, cardName, newDeck, shuffle, sortHand, deal,
+    suitOf, rankOf, rankLabel, cardName, faultOf, newDeck, shuffle, sortHand, deal,
     scoreHand, surmontage, boleReason, legalPlays, trickWinner,
     botBid, botPlay, botVote, estimateTricks
   };

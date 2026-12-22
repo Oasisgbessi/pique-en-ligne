@@ -15,6 +15,7 @@
   let auth = null, authStep = 'login', authName = '', authBusy = false, authErr = '', kicked = null, board = null;
   let token = store.get('pq_tok');
   if (ONLINE) name = '';
+  let lastNote = null, qmode = false, qsel = [];
   let lobby = [], st = null, tEnd = 0, tTotal = 1, bEnd = 0, prevTrick = 0;
   let sheet = false, backArmed = false, hello = false, iosHelp = false, installEvt = null;
   let selSuit = null, chosen = null, preloaded = false;
@@ -37,7 +38,7 @@
     tx = { on: (e, f) => sock.on(e, f), emit: (e, d) => sock.emit(e, d) };
     sock.on('connect', () => {
       if (token && !kicked) { authBusy = true; tx.emit('auth-token', { token }); }
-      if (V.on) setTimeout(() => { closePeers(); tx.emit('voice-join'); }, 700);
+      if (V.on) { closePeers(); V.rejoin = true; }
     });
     sock.on('disconnect', () => toast('Connexion perdue, reconnexion…'));
     try { if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* pas de service worker */ }
@@ -64,7 +65,7 @@
   tx.on('tournaments', l => { tours = l || []; if (!st && (!tour || tourHidden)) render(); });
   tx.on('tour', v => {
     if (v && (!tour || tour.code !== v.code)) tourHidden = false;
-    tour = v;
+    tour = v; window.__pqTour = v;
     if (!v) bracket = false;
     if (!st || bracket || (st.tour && st.phase === 'gameOver')) render();
   });
@@ -78,7 +79,11 @@
     if (s && (!st || st.id !== s.id)) { selSuit = null; chosen = null; }
     try { soundFor(st, s); } catch (e) { /* son indisponible */ }
     if (!s && V.on) voiceLeave(true);
-    st = s;
+    if (s && V.on && st && st.id !== s.id) { voiceLeave(true); toast('Tu as changé de table : vocal quitté, rejoins-le ici si tu veux.'); }
+    if (s && V.on && V.rejoin && s.mySeat >= 0) { V.rejoin = false; tx.emit('voice-join'); }
+    if (s && (!st || st.id !== s.id)) lastNote = s.note ? s.note.id : 0;
+    if (s && s.note && s.note.id !== lastNote) { toast(s.note.text); lastNote = s.note.id; }
+    st = s; window.__pqSt = s;
     if (s && s.id !== chatTable) { resetChat(s.id); (s.chat || []).forEach(m => addChat(m, true)); }
     if (!s && chatTable != null) { resetChat(null); closeChat(); }
     if (s && s.verse && s.verse.id !== lastVerseId) {
@@ -114,6 +119,7 @@
 
   const IC = {
     chat: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 4V16h0A1.5 1.5 0 0 1 4 14.5z"/>',
+    flag: '<path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/>',
     mic: '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
     micoff: '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7M4 4l16 16"/>',
     phone: '<path d="M4 15.5c4.4-3.3 11.6-3.3 16 0l-1.6 2.6-3.3-1v-2.4a12 12 0 0 0-6.2 0v2.4l-3.3 1z"/>',
@@ -140,9 +146,10 @@
   /* ---------- accueil ---------- */
   const RULES = `<section class="sect fade d3"><div class="eyebrow">Avant de t'asseoir</div><h2>Les règles de la maison</h2><div class="rgrid">
       <div class="box"><div class="lab">Format</div><h3>Chacun pour soi</h3><p>Quatre joueurs, pas d'équipe. Le pique est l'atout et peut sortir dès le premier pli.</p></div>
+      <div class="box"><div class="lab">Pique</div><h3>Surmonter à pique</h3><p>Dès qu'un pique est dans le pli (entame ou coupe), qui joue pique doit mettre plus fort que le plus fort posé s'il le peut. Sans la couleur demandée, tu n'es pas obligé de couper.</p></div>
       <div class="box"><div class="lab">Annonces</div><h3>Annonce et surmontage</h3><p>On annonce au moins 2 plis. S'il reste 4 plis ou plus en l'air sur 13, tout le monde monte d'un pli, jusqu'à ce qu'il en reste moins de 4.</p></div>
       <div class="box"><div class="lab">Jeu bolé</div><h3>7 cartes ou aucun pique</h3><p>Tu peux déclarer bolé. Tes cartes s'affichent, et si personne ne verse contre toi, on redistribue.</p></div>
-      <div class="box"><div class="lab">Triche</div><h3>Verser contre un tricheur</h3><p>Faux bolé dénoncé : le tricheur prend -20 et la main reprend. Renonce (ne pas fournir alors qu'on a la couleur) : si un joueur verse pendant la main, le tricheur perd 10 fois son annonce, les autres gagnent 10 fois la leur, et on redistribue. Personne ne verse : la triche passe. Verser à tort coûte -10 à celui qui verse.</p></div>
+      <div class="box"><div class="lab">Triche</div><h3>Verser contre un tricheur</h3><p>Faux bolé dénoncé : le tricheur prend -20 et la main reprend. Renonce (ne pas fournir alors qu'on a la couleur) et refus de surmonter à pique : si un joueur verse pendant la main, le tricheur perd 10 fois son annonce, les autres gagnent 10 fois la leur, et on redistribue. Personne ne verse : la triche passe. Verser à tort coûte -10 à celui qui verse.</p></div>
       <div class="box"><div class="lab">Barème · annonce de 2</div><div class="scale">
         ${[[1, -20], [2, 22], [3, 23], [4, 24], [5, -20]].map(([t, p]) => `<div><span>${t} pli${t > 1 ? 's' : ''}</span><i class="${p < 0 ? 'n' : ''}" style="width:${Math.abs(p) / 24 * 100}%"></i><b>${p > 0 ? '+' : ''}${p}</b></div>`).join('')}
       </div></div>
@@ -353,6 +360,8 @@
     lastFk = fk;
     if (selSuit && !s.hand.some(c => c[0] === selSuit)) selSuit = null;
     if (chosen && !s.hand.includes(chosen)) chosen = null;
+    qsel = qsel.filter(c => s.hand.includes(c));
+    if (qmode && !['playing', 'trickEnd'].includes(s.phase)) { qmode = false; qsel = []; }
 
     const seatLab = j => j === s.host && !s.tour ? 'Hôte' : (s.seats[j] && s.seats[j].bot ? 'Bot' : 'Joueur');
     const opp = j => {
@@ -363,7 +372,7 @@
         <div class="lab">${seatLab(j)}${j === s.dealer && s.phase !== 'waiting' ? ' · donne' : ''}</div>
         <div class="nmrow"><b>${nm(j)}</b>${vmic(j)}</div><span class="sc">${s.scores[j]}</span>
         <small>${line(j) || '&nbsp;'}</small>
-        ${s.canVerse ? `<button class="verse" data-verse="${j}" aria-label="Verser contre ${nm(j)}">Verser</button>` : ''}
+        ${s.canVerse ? `<button class="verse" data-verse="${j}" aria-label="Verser contre ${nm(j)}" title="Verser contre ${nm(j)}">${ic('flag', 12)}<span>Verser</span></button>` : ''}
         ${turn && !p.bot ? '<div class="tbar"><i></i></div>' : ''}</div>`;
     };
 
@@ -393,8 +402,12 @@
       const cur = s.surmLocked && s.finalBids ? s.finalBids[me] : s.bids[me];
       acts.push(`<div class="bidgrid rebid"><span class="lab">${s.surmLocked ? 'Surmontage acquis · tu peux seulement augmenter' : 'Modifier mon annonce'} · actuelle ${cur}</span>${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map(v => `<button data-rebid="${v}" class="${v === cur ? 'on' : ''}" ${v < (s.rebidMin || 2) ? 'disabled' : ''}>${v}</button>`).join('')}</div>`);
     }
-    if (myPlay()) {
-      acts.push(chosen && s.legal.includes(chosen) ? `<button class="main" id="play">Jouer ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> Touche une carte, puis touche-la encore pour la jouer.</span>`);
+    const playing = ['playing', 'trickEnd'].includes(s.phase) && me >= 0;
+    if (qmode && playing) {
+      acts.push(`<span class="say"><i>Aligner :</i> touche tes cartes dans l'ordre${qsel.length ? ' (' + qsel.length + ')' : ''}.</span><button class="main" id="q-ok" ${qsel.length ? '' : 'disabled'}>Valider</button><button id="q-cancel">Annuler</button>`);
+    } else {
+      if (myPlay()) acts.push(chosen && s.legal.includes(chosen) ? `<button class="main" id="play">Jouer ${E.cardName(chosen)}</button>` : `<span class="say"><i>À toi de jouer.</i> Touche une carte deux fois.</span>`);
+      if (playing && s.hand.length > 1) acts.push((s.myQueue && s.myQueue.length) ? `<span class="chip">File : ${s.myQueue.length}</span><button id="q-clear">Vider</button>` : `<button id="q-start" title="Choisir plusieurs cartes qui partiront toutes seules, dans l'ordre">Aligner</button>`);
     }
 
     const counts = { S: 0, H: 0, C: 0, D: 0 };
@@ -403,7 +416,7 @@
 
     const mine = me >= 0 && s.seats[me] ? `<div class="mine ${inPlay && s.turn === me ? 'turn' : ''}"><div><div class="lab">Toi${me === s.host && !s.tour ? ' · hôte' : ''}${me === s.dealer ? ' · donne' : ''}</div><b>${nm(me)}</b>${vmic(me)}<small>${line(me) || '&nbsp;'}</small></div><span class="sc">${s.scores[me]}</span></div>` : '';
 
-    app.innerHTML = `<div class="game">
+    app.innerHTML = `<div class="game ${myPlay() || qmode ? 'myturn' : ''} ${['playing', 'trickEnd'].includes(s.phase) ? 'inplay' : ''}">
       <header class="topbar bar">${s.tour ? '<button class="ghost" id="tview">Tournoi</button>' : `<button class="ghost" id="back">${backArmed ? 'Quitter ? Un bot jouera' : 'Salon'}</button>`}
         <div class="t"><b>${esc(s.name)}</b><span>${s.tour ? esc(s.tour.tournament || 'Tournoi') + ' · ' + s.limit + ' pts' : 'Objectif ' + s.limit + ' pts'}${s.tiebreak ? ' · départage' : ''}</span></div>
         <button class="ghost" id="sheet">Scores</button></header>
@@ -491,6 +504,10 @@
       e.classList.toggle('dim', !!selSuit && c[0] !== selSuit && c !== chosen);
       e.classList.toggle('no', play && !legal.has(c) && !(selSuit && c[0] !== selSuit));
       e.classList.toggle('chosen', c === chosen);
+      const ql = qmode ? qsel : (st.myQueue || []);
+      const qi = ql.indexOf(c);
+      if (qi >= 0) e.dataset.q = qi + 1; else delete e.dataset.q;
+      e.classList.toggle('queued', qi >= 0);
     });
   }
   const handObs = new ResizeObserver(layoutHand);
@@ -500,6 +517,7 @@
   let sentCard = null, sentAt = 0;
   function tapCard(c) {
     if (!st || !st.hand.includes(c)) return;
+    if (qmode) { const k = qsel.indexOf(c); k >= 0 ? qsel.splice(k, 1) : qsel.push(c); return renderTable(); }
     if (chosen !== c) { chosen = c; return renderTable(); }
     if (!myPlay()) return toast('Attends ton tour.');
     if (!st.legal.includes(c)) {
@@ -517,15 +535,21 @@
   let press = null;
   handEl.addEventListener('pointerdown', e => {
     const b = e.target.closest('[data-card]');
-    press = b ? { c: b.dataset.card, x: e.clientX, y: e.clientY, id: e.pointerId } : null;
+    press = b ? { c: b.dataset.card, x: e.clientX, y: e.clientY, id: e.pointerId, long: false } : null;
+    if (press && st && ['playing', 'trickEnd'].includes(st.phase) && st.hand.length > 1 && !qmode) {
+      const pr = press;
+      pr.t = setTimeout(() => { if (press !== pr) return; pr.long = true; qmode = true; qsel = [pr.c]; chosen = null; if (navigator.vibrate) navigator.vibrate(15); renderTable(); }, 550);
+    }
   }, { passive: true });
   handEl.addEventListener('pointerup', e => {
     const p = press; press = null;
-    if (!p || p.id !== e.pointerId) return;
+    if (p) clearTimeout(p.t);
+    if (!p || p.id !== e.pointerId || p.long) return;
     if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 12) return;
     tapCard(p.c);
   });
-  handEl.addEventListener('pointercancel', () => { press = null; });
+  handEl.addEventListener('pointercancel', () => { if (press) clearTimeout(press.t); press = null; });
+  handEl.addEventListener('pointermove', e => { if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) clearTimeout(press.t); }, { passive: true });
   handEl.addEventListener('contextmenu', e => e.preventDefault());
 
   /* ---------- fenêtres ---------- */
@@ -555,8 +579,9 @@
     if (s.phase === 'verseResult' && s.verse && s.verse.found) {
       const v = s.verse, tn = nm(v.target);
       const how = v.card[0] === 'S' ? 'a coupé à pique (' + E.cardName(v.card) + ')' : 'a joué ' + E.cardName(v.card);
-      return `<div class="veil"><div class="modal"><div class="eyebrow">Arbitre · renonce</div><h2>${nm(v.by)} verse contre ${tn}</h2>
-        <p class="verdict bad">Renonce ! ${tn} ${how} au pli ${v.trick} alors qu'il avait du ${E.SUIT_NAMES[v.lead]}.</p>
+      const surm = v.kind === 'surm';
+      return `<div class="veil"><div class="modal"><div class="eyebrow">Arbitre · ${surm ? 'surmontage' : 'renonce'}</div><h2>${nm(v.by)} verse contre ${tn}</h2>
+        <p class="verdict bad">${surm ? `Faute ! ${tn} n'a pas surmonté à pique au pli ${v.trick} : il a mis ${E.cardName(v.card)} alors qu'il avait ${v.higher ? E.cardName(v.higher) : 'un pique plus fort'}.` : `Renonce ! ${tn} ${how} au pli ${v.trick} alors qu'il avait du ${E.SUIT_NAMES[v.lead]}.`}</p>
         <p>${tn} perd 10 fois son annonce, chacun des autres gagne 10 fois la sienne. On redistribue.</p>
         <div class="votes">${v.pts.map((p, j) => `<span class="${p < 0 ? 'd' : ''}">${nm(j)} ${p > 0 ? '+' : ''}${p}</span>`).join('')}</div>
         <div class="tbar" style="margin-top:12px"><i></i></div></div></div>`;
@@ -614,6 +639,7 @@
       <button class="ic" id="t-chat" aria-label="Écrire un message" title="Écrire">${ic('chat')}</button>
       <button class="ic ${V.on ? 'on' : ''}" id="t-voice" aria-label="${V.on ? 'Quitter le vocal' : 'Rejoindre le vocal'}" title="${V.on ? 'Quitter le vocal' : 'Rejoindre le vocal'}">${ic(V.on ? 'phone' : 'mic')}</button>
       ${V.on ? `<button class="ic ${V.muted ? 'off' : ''}" id="t-mute" aria-label="${V.muted ? 'Réactiver mon micro' : 'Couper mon micro'}" title="${V.muted ? 'Réactiver mon micro' : 'Couper mon micro'}"><span class="vme" data-vseat="me">${ic(V.muted ? 'micoff' : 'mic')}</span></button>` : ''}
+      ${V.on && V.blocked ? '<button class="main unlock" id="t-unlock">Activer le son</button>' : ''}
       <button class="ic ${A.sfx ? '' : 'off'}" id="t-sound" aria-label="${A.sfx ? 'Couper les bruitages' : 'Remettre les bruitages'}" title="Bruitages">${ic(A.sfx ? 'sound' : 'mute')}</button>
     </div>`;
   }
@@ -621,15 +647,16 @@
   /* chat écrit, façon live */
   const chatEl = document.createElement('div');
   chatEl.className = 'feed'; chatEl.setAttribute('aria-live', 'polite');
+  /* saisie : une simple barre, comme avant */
   const chatForm = document.createElement('form');
   chatForm.className = 'chatbar';
-  chatForm.innerHTML = '<input id="chatin" type="text" maxlength="140" autocomplete="off" enterkeyhint="send" placeholder="Écris un message à la table…" aria-label="Message"><button class="main" type="submit">Envoyer</button>';
-  /* historique : on tire le fil vers le haut, ou on touche la bulle */
+  chatForm.innerHTML = '<input id="chatin" type="text" maxlength="140" autocomplete="off" enterkeyhint="send" placeholder="Écris un message à la table…" aria-label="Message"><button class="main" type="submit">Envoyer</button><button type="button" class="ghost" id="chatbarx" aria-label="Fermer la saisie">✕</button>';
+  document.body.appendChild(chatForm);
+  /* historique : seulement en tirant le fil vers le haut, ou en le touchant */
   const chatPanel = document.createElement('div');
   chatPanel.className = 'chatpanel';
   chatPanel.innerHTML = '<div class="cpbox"><div class="cphd"><div><div class="eyebrow">Discussion de la table</div><small>Les 30 derniers messages</small></div><button type="button" class="ghost" id="chatx" aria-label="Fermer">✕</button></div><div class="cplist"></div></div>';
   const chatList = chatPanel.querySelector('.cplist');
-  chatPanel.querySelector('.cpbox').appendChild(chatForm);
   document.body.appendChild(chatPanel);
   const seenChat = new Set();
   let chatTable = null;
@@ -645,13 +672,24 @@
     chatTable = tableId; seenChat.clear();
     chatEl.textContent = ''; chatList.textContent = '';
   }
+  /* les 3 derniers restent ; au-delà, le plus ancien s'efface en douceur après ~4 s */
+  function trimFeed() {
+    const live = [...chatEl.children].filter(r => !r.dataset.going);
+    live.slice(0, Math.max(0, live.length - 3)).forEach(r => {
+      r.dataset.going = '1';
+      setTimeout(() => { r.classList.add('old'); setTimeout(() => r.remove(), 900); }, 4000);
+    });
+    const all = [...chatEl.children];
+    if (all.length > 6) all.slice(0, all.length - 6).forEach(r => r.remove());
+  }
   function addChat(m, quiet) {
     if (!m || seenChat.has(m.id)) return;
     seenChat.add(m.id);
     const row = chatRow(m);
     if (!quiet) row.classList.add('new');
     chatEl.appendChild(row);
-    while (chatEl.children.length > 3) chatEl.firstElementChild.remove();
+    if (quiet) { while (chatEl.children.length > 3) chatEl.firstElementChild.remove(); }
+    else trimFeed();
     if (!quiet) requestAnimationFrame(() => requestAnimationFrame(() => row.classList.remove('new')));
     chatList.appendChild(chatRow(m));
     while (chatList.children.length > 30) chatList.firstElementChild.remove();
@@ -659,17 +697,21 @@
     if (!quiet && st && m.seat !== st.mySeat) sfx('pop');
   }
   function openChat() {
-    chatPanel.classList.add('on');
-    chatList.scrollTop = chatList.scrollHeight;
+    chatForm.classList.add('on');
     const i = chatForm.querySelector('input');
     setTimeout(() => i.focus(), 30);
   }
-  const closeChat = () => chatPanel.classList.remove('on');
-  chatEl.addEventListener('click', openChat);
+  function openHistory() {
+    chatPanel.classList.add('on');
+    chatList.scrollTop = chatList.scrollHeight;
+  }
+  const closeChat = () => { chatPanel.classList.remove('on'); chatForm.classList.remove('on'); };
+  chatEl.addEventListener('click', openHistory);
   let feedY = null;
   chatEl.addEventListener('touchstart', e => { feedY = e.touches[0].clientY; }, { passive: true });
-  chatEl.addEventListener('touchmove', e => { if (feedY != null && feedY - e.touches[0].clientY > 30) { feedY = null; openChat(); } }, { passive: true });
-  chatPanel.addEventListener('click', e => { if (e.target === chatPanel || e.target.id === 'chatx') closeChat(); });
+  chatEl.addEventListener('touchmove', e => { if (feedY != null && feedY - e.touches[0].clientY > 30) { feedY = null; openHistory(); } }, { passive: true });
+  chatPanel.addEventListener('click', e => { if (e.target === chatPanel || e.target.id === 'chatx') chatPanel.classList.remove('on'); });
+  chatForm.addEventListener('click', e => { if (e.target.id === 'chatbarx') chatForm.classList.remove('on'); });
   chatForm.addEventListener('submit', e => {
     e.preventDefault();
     const i = chatForm.querySelector('input');
@@ -679,17 +721,23 @@
     i.value = '';
   });
   chatPanel.addEventListener('keydown', e => { if (e.key === 'Escape') closeChat(); });
+  chatForm.addEventListener('keydown', e => { if (e.key === 'Escape') closeChat(); });
 
   /* chat vocal pair à pair */
-  const V = { on: false, muted: false, stream: null, peers: new Map(), live: new Set(), meters: new Map() };
+  const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, { urls: 'stun:stun.cloudflare.com:3478' }];
+  const V = { on: false, muted: false, stream: null, peers: new Map(), live: new Set(), meters: new Map(), blocked: false, rejoin: false };
+  window.__pqV = V;
+  const rid = () => Math.random().toString(36).slice(2, 10);
   async function voiceJoin() {
     if (window.PIQUE_LOCAL) return toast('Le vocal marche seulement dans le jeu en ligne, pas dans la démo.');
     if (!st || st.mySeat < 0) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) return toast('Ce navigateur ne permet pas le vocal.');
+    /* débloque le son dans le geste même (Chrome Android, Safari) */
+    try { const ctx = audioCtx(); if (ctx && ctx.state === 'suspended') ctx.resume(); } catch (e) { /* rien */ }
     try {
       V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch (e) {
-      return toast('Micro refusé. Autorise le micro pour ce site dans les réglages du navigateur, puis réessaie.');
+      return toast(e && e.name === 'NotAllowedError' ? 'Micro refusé. Autorise le micro pour ce site (ou pour l\'appli installée) dans les réglages, puis réessaie.' : 'Micro introuvable ou déjà utilisé par une autre appli.');
     }
     V.on = true; V.muted = false;
     meter('me', V.stream);
@@ -697,14 +745,12 @@
     toast('Tu es dans le vocal.');
     render();
   }
-  function closePeers() {
-    V.peers.forEach((p, seat) => dropPeer(seat));
-  }
+  function closePeers() { [...V.peers.keys()].forEach(dropPeer); }
   function voiceLeave(silent) {
     tx.emit('voice-leave');
     closePeers();
     if (V.stream) V.stream.getTracks().forEach(t => t.stop());
-    V.stream = null; V.on = false; V.muted = false;
+    V.stream = null; V.on = false; V.muted = false; V.blocked = false; V.rejoin = false;
     V.meters.clear(); V.live.clear();
     if (!silent) { toast('Tu as quitté le vocal.'); render(); }
   }
@@ -714,6 +760,17 @@
     V.stream.getAudioTracks().forEach(t => { t.enabled = !V.muted; });
     render();
   }
+  /* lecture bloquée par le navigateur : on relance au prochain geste, ou via le bouton « Activer le son » */
+  function playAll() {
+    let fail = false;
+    const tries = [...V.peers.values()].filter(p => p.audio).map(p => p.audio.play().catch(() => { fail = true; }));
+    return Promise.all(tries).then(() => {
+      const was = V.blocked; V.blocked = fail;
+      if (was !== V.blocked && st) render();
+      if (was && !fail) toast('Son activé.');
+    });
+  }
+  addEventListener('pointerdown', () => { if (V.blocked) playAll(); }, { passive: true });
   let deaf = new Set();
   try { deaf = new Set(JSON.parse(store.get('pq_deaf') || '[]')); } catch (e) { /* rien */ }
   const seatName = seat => st && st.seats[seat] ? st.seats[seat].name : '';
@@ -731,58 +788,77 @@
   function dropPeer(seat) {
     const p = V.peers.get(seat);
     if (!p) return;
+    clearTimeout(p.dt);
     try { p.pc.close(); } catch (e) { /* déjà fermé */ }
     if (p.audio) { p.audio.srcObject = null; p.audio.remove(); }
     V.peers.delete(seat); V.meters.delete(seat); V.live.delete(seat);
   }
-  function mkPeer(seat, initiator) {
+  const sdpOf = pc => (pc.localDescription && pc.localDescription.toJSON ? pc.localDescription.toJSON() : pc.localDescription);
+  function mkPeer(seat, init, sid) {
     dropPeer(seat);
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    const p = { pc, audio: null, q: [] };
+    const pc = new RTCPeerConnection({ iceServers: ICE });
+    const p = { pc, audio: null, q: [], init, sid: sid || rid(), state: 'conn', rx: 0, rxAt: Date.now(), silent: false };
     V.peers.set(seat, p);
     if (V.stream) V.stream.getTracks().forEach(t => pc.addTrack(t, V.stream));
-    pc.onicecandidate = e => { if (e.candidate) tx.emit('voice-signal', { to: seat, data: { ice: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate } }); };
+    pc.onicecandidate = e => { if (e.candidate) tx.emit('voice-signal', { to: seat, data: { sid: p.sid, ice: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate } }); };
     pc.ontrack = e => {
       if (!p.audio) {
         p.audio = document.createElement('audio');
-        p.audio.autoplay = true; p.audio.setAttribute('playsinline', '');
+        p.audio.autoplay = true; p.audio.setAttribute('playsinline', ''); p.audio.dataset.vpeer = seat;
         document.body.appendChild(p.audio);
       }
-      p.audio.srcObject = e.streams[0];
+      p.audio.srcObject = e.streams[0] || new MediaStream([e.track]);
       p.audio.muted = isDeaf(seat);
-      p.audio.play().catch(() => toast('Touche l\'écran pour entendre le vocal.'));
-      meter(seat, e.streams[0]);
+      p.audio.play().then(() => { if (V.blocked) playAll(); }).catch(() => { V.blocked = true; if (st) render(); toast('Touche « Activer le son » pour entendre le vocal.'); });
     };
-    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') { dropPeer(seat); toast('Connexion vocale perdue avec un joueur.'); } };
-    if (initiator) {
+    const restart = () => {
+      if (!V.peers.has(seat) || V.peers.get(seat) !== p) return;
+      if (p.init) { try { pc.restartIce(); } catch (e) { /* ancien navigateur */ } }
+      else tx.emit('voice-signal', { to: seat, data: { sid: p.sid, restart: true } });
+    };
+    pc.onconnectionstatechange = () => {
+      const cs = pc.connectionState;
+      p.state = cs === 'connected' ? 'ok' : (cs === 'failed' || cs === 'disconnected') ? 'lost' : 'conn';
+      clearTimeout(p.dt);
+      if (cs === 'failed') restart();
+      if (cs === 'disconnected') p.dt = setTimeout(() => { if (pc.connectionState !== 'connected') restart(); }, 5000);
+      markSpeaking();
+    };
+    if (init) {
       pc.onnegotiationneeded = async () => {
-        try { await pc.setLocalDescription(await pc.createOffer()); tx.emit('voice-signal', { to: seat, data: { sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : pc.localDescription } }); }
+        try { await pc.setLocalDescription(await pc.createOffer()); tx.emit('voice-signal', { to: seat, data: { sid: p.sid, sdp: sdpOf(pc) } }); }
         catch (e) { /* négociation ratée */ }
       };
     }
     return p;
   }
   tx.on('voice-peers', d => { if (V.on && d && d.seats) d.seats.forEach(seat => mkPeer(seat, true)); });
-  tx.on('voice-left', d => { if (d) dropPeer(d.seat); });
+  tx.on('voice-left', d => { if (d) { dropPeer(d.seat); markSpeaking(); } });
   tx.on('voice-signal', async d => {
-    if (!V.on || !d) return;
+    if (!V.on || !d || !d.data) return;
+    const data = d.data;
     let p = V.peers.get(d.from);
     try {
-      if (d.data.sdp) {
-        if (d.data.sdp.type === 'offer') p = mkPeer(d.from, false);
-        if (!p) return;
-        await p.pc.setRemoteDescription(d.data.sdp);
-        for (const c of p.q.splice(0)) await p.pc.addIceCandidate(c).catch(() => {});
-        if (d.data.sdp.type === 'offer') {
-          await p.pc.setLocalDescription(await p.pc.createAnswer());
-          tx.emit('voice-signal', { to: d.from, data: { sdp: p.pc.localDescription.toJSON ? p.pc.localDescription.toJSON() : p.pc.localDescription } });
+      if (data.restart) { if (p && p.init && p.sid === data.sid) { try { p.pc.restartIce(); } catch (e) { /* rien */ } } return; }
+      if (data.sdp) {
+        if (data.sdp.type === 'offer') {
+          /* nouvelle session (rechargement, nouveau venu) : on repart à zéro ; même session : renégociation (redémarrage ICE) */
+          if (!p || p.sid !== data.sid || p.init) p = mkPeer(d.from, false, data.sid);
         }
-      } else if (d.data.ice && p) {
-        if (!p.pc.remoteDescription) p.q.push(d.data.ice);
-        else await p.pc.addIceCandidate(d.data.ice).catch(() => {});
+        if (!p || p.sid !== data.sid) return;
+        await p.pc.setRemoteDescription(data.sdp);
+        for (const c of p.q.splice(0)) await p.pc.addIceCandidate(c).catch(() => {});
+        if (data.sdp.type === 'offer') {
+          await p.pc.setLocalDescription(await p.pc.createAnswer());
+          tx.emit('voice-signal', { to: d.from, data: { sid: p.sid, sdp: sdpOf(p.pc) } });
+        }
+      } else if (data.ice && p && p.sid === data.sid) {
+        if (!p.pc.remoteDescription) p.q.push(data.ice);
+        else await p.pc.addIceCandidate(data.ice).catch(() => {});
       }
     } catch (e) { /* signal invalide */ }
   });
+  /* indicateur « parle » : micro local par AnalyserNode, voix reçues par les statistiques WebRTC (n'interfère pas avec la lecture) */
   function meter(key, stream) {
     try {
       const ctx = audioCtx();
@@ -798,10 +874,13 @@
       const k = el.dataset.vseat === 'me' ? 'me' : +el.dataset.vseat;
       const key = st && k === st.mySeat ? 'me' : k;
       el.classList.toggle('live', V.live.has(key));
+      const p = typeof key === 'number' ? V.peers.get(key) : null;
+      el.classList.toggle('vconn', !!(V.on && p && p.state === 'conn'));
+      el.classList.toggle('vlost', !!(V.on && p && (p.state === 'lost' || p.silent)));
+      el.title = !V.on || key === 'me' ? '' : !p ? 'Pas encore relié en vocal' : p.state === 'ok' ? (p.silent ? 'Relié, mais aucun son reçu' : 'Vocal connecté') : p.state === 'lost' ? 'Connexion vocale coupée, reconnexion…' : 'Connexion vocale…';
     });
   }
   setInterval(() => {
-    if (!V.meters.size) return;
     let changed = false;
     V.meters.forEach((m, k) => {
       m.an.getByteTimeDomainData(m.buf);
@@ -812,6 +891,23 @@
     });
     if (changed) markSpeaking();
   }, 150);
+  setInterval(() => {
+    if (!V.on) return;
+    V.peers.forEach((p, seat) => {
+      if (!p.pc.getStats) return;
+      p.pc.getStats().then(rep => {
+        let bytes = 0, level = 0;
+        rep.forEach(r => { if (r.type === 'inbound-rtp' && (r.kind === 'audio' || r.mediaType === 'audio')) { bytes += r.bytesReceived || 0; if (r.audioLevel != null) level = Math.max(level, r.audioLevel); } });
+        const now = Date.now();
+        if (bytes > p.rx) { p.rx = bytes; p.rxAt = now; }
+        const silent = p.state === 'ok' && now - p.rxAt > 4000;
+        const on = level > 0.02 && !isDeaf(seat);
+        let ch = silent !== p.silent; p.silent = silent;
+        if (on !== V.live.has(seat)) { ch = true; on ? V.live.add(seat) : V.live.delete(seat); }
+        if (ch) markSpeaking();
+      }).catch(() => {});
+    });
+  }, 700);
 
   /* bruitages, générés par WebAudio */
   const A = { ctx: null, sfx: store.get('pq_sfx') !== '0', sg: null, noise: null };
@@ -982,6 +1078,11 @@
       case 't-chat': return openChat();
       case 't-voice': return V.on ? voiceLeave() : voiceJoin();
       case 't-mute': return voiceMute();
+      case 't-unlock': try { const ctx = audioCtx(); if (ctx) ctx.resume(); } catch (e) { /* rien */ } return playAll();
+      case 'q-start': qmode = true; qsel = []; chosen = null; return renderTable();
+      case 'q-cancel': qmode = false; qsel = []; return renderTable();
+      case 'q-ok': act({ type: 'queue', cards: qsel }); toast(qsel.length ? qsel.length + ' carte' + (qsel.length > 1 ? 's' : '') + ' alignée' + (qsel.length > 1 ? 's' : '') + ' : elles partiront toutes seules à ton tour.' : 'File vidée.'); qmode = false; qsel = []; return renderTable();
+      case 'q-clear': act({ type: 'queue', cards: [] }); return toast('File vidée.');
       case 't-sound': return toggleSound();
       case 'play': if (chosen) playCard(chosen); return;
       case 'vok': return act({ type: 'vote', value: 'ok' });
