@@ -135,7 +135,7 @@
     return p.map(v => v / t);
   }
 
-  function botBid(hand, ctx) {
+  function heuristicBid(hand, ctx) {
     const e = 0.78 * estimateTricks(hand) + 1.25 + P.bias; // calibré sur des parties simulées
     const dist = trickDist(e);
     const prev = ctx && Array.isArray(ctx.prevBids) ? ctx.prevBids.filter(x => x != null) : [];
@@ -197,7 +197,7 @@
     return pSafe;
   }
 
-  function botPlay(hand, trick, bid, won, ctx) {
+  function heuristicPlay(hand, trick, bid, won, ctx) {
     const legal = legalPlays(hand, trick).sort((a, b) => power(a) - power(b));
     if (legal.length === 1) return legal[0];
     if (Math.random() < P.rnd) return legal[Math.floor(Math.random() * legal.length)];
@@ -282,6 +282,235 @@
     return chances.slice().sort((x, y) => x.w - y.w || power(x.c) - power(y.c))[0].c;
   }
 
+
+  /* ---------- Bots experts : simulation Monte-Carlo ---------- */
+  const SI = { S: 0, H: 1, D: 2, C: 3 }, SL = ['S', 'H', 'D', 'C'];
+  const toI = c => SI[c[0]] * 16 + +c.slice(1);
+  const toS = n => SL[n >> 4] + (n & 15);
+  const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+  const MC = { lambda: 0.1, budget: 16, minW: 8, maxW: 400, bidBudget: 16 };
+
+  function legalI(hand, trick) {
+    if (!trick.length) return hand;
+    const L = trick[0].c >> 4;
+    let top = 0;
+    for (const t of trick) if ((t.c >> 4) === 0 && (t.c & 15) > top) top = t.c & 15;
+    const f = [], up = [], sp = [];
+    for (const c of hand) {
+      if ((c >> 4) === L) f.push(c);
+      if ((c >> 4) === 0) { sp.push(c); if ((c & 15) > top) up.push(c); }
+    }
+    if (f.length) return L === 0 ? (up.length ? up : f) : f;
+    if (!top || !up.length) return hand;
+    const r = [];
+    for (const c of hand) if ((c >> 4) !== 0 || (c & 15) > top) r.push(c);
+    return r;
+  }
+  function beats(c, best) { // c bat-il la carte best ?
+    const s = c >> 4, b = best >> 4;
+    if (s === b) return (c & 15) > (best & 15);
+    return s === 0;
+  }
+  const pw = c => ((c >> 4) === 0 ? 100 : 0) + (c & 15);
+
+  /* Politique rapide utilisée dans les simulations (information complète du monde tiré). */
+  function safeWin(c, trick, H, seatsAfter) {
+    const t = trick.concat([{ s: -1, c }]);
+    let best = t[0].c;
+    for (let i = 1; i < t.length; i++) if (beats(t[i].c, best)) best = t[i].c;
+    if (best !== c) return false;
+    for (const s of seatsAfter) {
+      for (const x of legalI(H[s], t)) if (beats(x, c)) return false;
+    }
+    return true;
+  }
+  function fastPlay(H, s, trick, need) {
+    const hand = H[s], legal = legalI(hand, trick);
+    if (legal.length === 1) return legal[0];
+    const after = [];
+    for (let i = 1; i <= 3 - trick.length; i++) after.push((s + i) % 4);
+    let best = -1;
+    if (trick.length) { best = trick[0].c; for (let i = 1; i < trick.length; i++) if (beats(trick[i].c, best)) best = trick[i].c; }
+    let safeLow = -1, low = -1, lHigh = -1, wHigh = -1, wLow = -1;
+    for (const c of legal) {
+      if (low < 0 || pw(c) < pw(low)) low = c;
+      const wins = best < 0 ? true : beats(c, best);
+      if (wins) {
+        if (wLow < 0 || pw(c) < pw(wLow)) wLow = c;
+        if (wHigh < 0 || pw(c) > pw(wHigh)) wHigh = c;
+        if ((safeLow < 0 || pw(c) < pw(safeLow)) && safeWin(c, trick, H, after)) safeLow = c;
+      }
+      if (!(wins && (best >= 0 ? true : safeWin(c, trick, H, after)))) { if (lHigh < 0 || pw(c) > pw(lHigh)) lHigh = c; }
+    }
+    if (need > 0) return safeLow >= 0 ? safeLow : low;
+    if (lHigh >= 0) return lHigh;
+    return after.length ? wLow : wHigh;
+  }
+  function winnerI(trick) {
+    let b = trick[0];
+    for (let i = 1; i < trick.length; i++) if (beats(trick[i].c, b.c)) b = trick[i];
+    return b.s;
+  }
+  /* Termine la main dans un monde complet ; renvoie les plis faits. */
+  function rollout(hands, trick, leader, bids, won) {
+    const H = hands.map(h => h.slice()), W = won.slice();
+    let t = trick.slice(), lead = leader;
+    while (true) {
+      while (t.length < 4) {
+        const s = (lead + t.length) % 4, h = H[s];
+        if (!h.length) return W;
+        const c = fastPlay(H, s, t, bids[s] - W[s]);
+        h.splice(h.indexOf(c), 1);
+        t.push({ s, c });
+      }
+      const w = winnerI(t); W[w]++; lead = w; t = [];
+      if (!H[lead].length) return W;
+    }
+  }
+  function shuffleI(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const x = a[i]; a[i] = a[j]; a[j] = x; } return a; }
+
+  /* Tire une répartition des cartes inconnues compatible avec ce qu'on a observé. */
+  function sampleWorld(unknown, opps, need, allow) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const cards = shuffleI(unknown.slice());
+      // cartes les plus contraintes d'abord
+      cards.sort((a, b) => opps.filter(o => allow(o, b)).length - opps.filter(o => allow(o, a)).length);
+      const hands = {}, left = {};
+      opps.forEach(o => { hands[o] = []; left[o] = need[o]; });
+      let ok = true;
+      for (const c of cards) {
+        let tot = 0;
+        for (const o of opps) if (left[o] > 0 && (attempt === 5 || allow(o, c))) tot += left[o];
+        if (!tot) { ok = false; break; }
+        let r = Math.random() * tot;
+        for (const o of opps) {
+          if (left[o] > 0 && (attempt === 5 || allow(o, c))) { r -= left[o]; if (r <= 0) { hands[o].push(c); left[o]--; break; } }
+        }
+      }
+      if (ok) return hands;
+    }
+    return null;
+  }
+
+  function mcPlay(hand, trick, bid, won, ctx) {
+    const me = ctx.seat, bids = ctx.bids, W0 = ctx.won;
+    if (me == null || !bids || bids.some(b => b == null) || !W0 || !Array.isArray(ctx.played)) return null;
+    const H = hand.map(toI), T = trick.map(t => ({ s: t.seat, c: toI(t.card) }));
+    let legal = legalI(H, T);
+    if (legal.length === 1) return toS(legal[0]);
+    // cartes équivalentes (consécutives d'une même couleur, sans carte dehors entre elles) : n'en tester qu'une
+    const seen = new Set(H);
+    const played = ctx.played;
+    const playedCount = [0, 0, 0, 0];
+    played.forEach(p => { seen.add(toI(p.card)); playedCount[p.seat]++; });
+    T.forEach(t => seen.add(t.c));
+    const unknown = [];
+    for (let s = 0; s < 4; s++) for (let r = 2; r <= 14; r++) if (!seen.has(s * 16 + r)) unknown.push(s * 16 + r);
+    // contraintes observées : manques de couleur et plafond à pique
+    const voids = [{}, {}, {}, {}], capS = [15, 15, 15, 15];
+    const all = played.map(p => ({ s: p.seat, c: toI(p.card) }));
+    const inTrick = T.length && !(all.length >= T.length && all.slice(-T.length).every((p, i) => p.c === T[i].c)) ? T : [];
+    const seq = all.concat(inTrick);
+    for (let i = 0; i < seq.length; i += 4) {
+      const ch = seq.slice(i, i + 4), L = ch[0].c >> 4;
+      let top = (ch[0].c >> 4) === 0 ? ch[0].c & 15 : 0;
+      for (let k = 1; k < ch.length; k++) {
+        const p = ch[k], su = p.c >> 4, r = p.c & 15;
+        if (su !== L) voids[p.s][L] = true;
+        if (L === 0 && su !== 0) capS[p.s] = 0;
+        if (top && su === 0 && r < top) capS[p.s] = Math.min(capS[p.s], top);
+        if (su === 0 && r > top) top = r;
+      }
+    }
+    const opps = [0, 1, 2, 3].filter(s => s !== me);
+    const need = {};
+    let total = 0;
+    opps.forEach(o => { need[o] = 13 - playedCount[o] - (T.some(t => t.s === o) && !inTrick.length ? 0 : 0); });
+    // corrige : les cartes du pli en cours sont déjà comptées dans played (table.js) ; sinon les retirer
+    if (inTrick.length) inTrick.forEach(t => { need[t.s]--; });
+    opps.forEach(o => { total += need[o]; });
+    if (total !== unknown.length) return null;
+    const allow = (o, c) => { const su = c >> 4; if (voids[o][su]) return false; if (su === 0 && (c & 15) > capS[o]) return false; return true; };
+    const leader = T.length ? T[0].s : me;
+    const score = new Float64Array(legal.length);
+    const t0 = now();
+    let w = 0;
+    let per = 0;
+    for (; w < MC.maxW; w++) {
+      const el = now() - t0;
+      if (w >= MC.minW && el + per > MC.budget) break;
+      if (el > MC.budget * 1.4) break;
+      if (w) per = el / w;
+      const world = sampleWorld(unknown, opps, need, allow);
+      if (!world) break;
+      const hands = [[], [], [], []];
+      opps.forEach(o => { hands[o] = world[o]; });
+      for (let i = 0; i < legal.length; i++) {
+        const c = legal[i];
+        hands[me] = H.filter(x => x !== c);
+        const t = T.concat([{ s: me, c }]);
+        let res;
+        if (t.length === 4) {
+          const wn = winnerI(t), W = W0.slice(); W[wn]++;
+          res = hands[wn].length ? rollout(hands, [], wn, bids, W) : W;
+        } else res = rollout(hands, t, leader, bids, W0);
+        const mine = scoreHand(bids[me], res[me]);
+        let o = 0;
+        for (const s of opps) o += scoreHand(bids[s], res[s]);
+        score[i] += mine - MC.lambda * o / 3;
+      }
+    }
+    if (w < 1) return null;
+    let bi = 0;
+    for (let i = 1; i < legal.length; i++) if (score[i] > score[bi] + 1e-9 || (Math.abs(score[i] - score[bi]) < 1e-9 && pw(legal[i]) < pw(legal[bi]))) bi = i;
+    MC.lastW = w;
+    return toS(legal[bi]);
+  }
+
+  function mcBid(hand, ctx) {
+    const prev = ctx && Array.isArray(ctx.prevBids) ? ctx.prevBids.filter(x => x != null) : [];
+    const pos = prev.length; // ma place dans l'ordre des annonces ; l'index 0 entame
+    const H = hand.map(toI), mine = new Set(H);
+    const unknown = [];
+    for (let s = 0; s < 4; s++) for (let r = 2; r <= 14; r++) if (!mine.has(s * 16 + r)) unknown.push(s * 16 + r);
+    const C = [2, 3, 4, 5, 6, 7, 8];
+    const ev = new Float64Array(C.length);
+    const t0 = now();
+    let w = 0;
+    let per = 0;
+    for (; w < 200; w++) {
+      const el = now() - t0;
+      if (w >= MC.minW && el + per > MC.bidBudget) break;
+      if (el > MC.bidBudget * 1.4) break;
+      if (w) per = el / w;
+      const cards = shuffleI(unknown.slice());
+      const hands = [];
+      let k = 0;
+      for (let p = 0; p < 4; p++) { if (p === pos) hands.push(H.slice()); else { hands.push(cards.slice(k, k + 13)); k += 13; } }
+      const ob = hands.map((h, p) => p === pos ? 0 : p < pos ? prev[p] : Math.max(MIN_BID, Math.min(MAX_BID, Math.round(0.78 * estimateTricks(h.map(toS)) + 1.25))));
+      for (let i = 0; i < C.length; i++) {
+        const b = ob.slice(); b[pos] = C[i];
+        const fb = surmontage(b).bids;
+        const res = rollout(hands, [], 0, fb, [0, 0, 0, 0]);
+        ev[i] += scoreHand(fb[pos], res[pos]);
+      }
+    }
+    let bi = 0;
+    for (let i = 1; i < C.length; i++) if (ev[i] > ev[bi]) bi = i;
+    return C[bi];
+  }
+
+  function botPlay(hand, trick, bid, won, ctx) {
+    if (ctx && MC.on !== false) {
+      try { const c = mcPlay(hand, trick, bid, won, ctx); if (c && hand.includes(c)) return c; } catch (e) { /* repli */ }
+    }
+    return heuristicPlay(hand, trick, bid, won, ctx);
+  }
+  function botBid(hand, ctx) {
+    if (ctx && MC.bidOn) { try { return mcBid(hand, ctx); } catch (e) { /* repli */ } }
+    return heuristicBid(hand, ctx);
+  }
+
   /* Un bot qui voit une déclaration de bolé fausse la dénonce 8 fois sur 10. */
   function botVote(revealedHand, rnd = Math.random) {
     if (boleReason(revealedHand)) return 'ok';
@@ -292,6 +521,6 @@
     SUITS, SUIT_NAMES, MIN_BID, MAX_BID,
     suitOf, rankOf, rankLabel, cardName, faultOf, newDeck, shuffle, sortHand, deal,
     scoreHand, surmontage, boleReason, legalPlays, trickWinner,
-    botBid, botPlay, botVote, estimateTricks
+    botBid, botPlay, botVote, estimateTricks, heuristicBid, heuristicPlay, MC
   };
 });
