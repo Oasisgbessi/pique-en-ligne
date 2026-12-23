@@ -16,6 +16,7 @@ function start(opts = {}) {
   /* serveurs ICE du vocal : STUN par défaut ; relais TURN si METERED_TURN_URL (lien d'identifiants Open Relay) ou ICE_SERVERS (JSON) est réglé sur Render */
   let iceCache = null, iceAt = 0;
   app.get('/ice.json', async (req, res) => {
+    if (!process.env.METERED_TURN_URL && !process.env.ICE_SERVERS) console.log('ICE : aucune variable de relais réglée');
     const base = [{ urls: 'stun:stun.l.google.com:19302' }];
     try {
       if (process.env.ICE_SERVERS) return res.json(base.concat(JSON.parse(process.env.ICE_SERVERS)));
@@ -23,7 +24,8 @@ function start(opts = {}) {
         if (!iceCache || Date.now() - iceAt > 30 * 60 * 1000) {
           const r = await fetch(process.env.METERED_TURN_URL);
           const j = await r.json();
-          if (Array.isArray(j)) { iceCache = j; iceAt = Date.now(); }
+          if (Array.isArray(j)) { iceCache = j; iceAt = Date.now(); console.log('ICE : relais TURN prêt (' + j.length + ' serveurs)'); }
+          else console.log('ICE : réponse du relais refusée, statut ' + r.status + ' : ' + JSON.stringify(j).slice(0, 160));
         }
         if (iceCache) return res.json(base.concat(iceCache));
       }
