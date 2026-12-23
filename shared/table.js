@@ -243,7 +243,7 @@
       const fault = E.faultOf(h, this.trick, card);
       if (fault) this.renonces.push(Object.assign({ seat: i, trick: this.tricksPlayed + 1, card }, fault));
       /* preuve visible : il rejoue une couleur à laquelle il a renoncé, ou montre un pique plus fort qu'il n'a pas mis */
-      if (this.renonces.some(r => r.seat === i && r.card !== card && (r.kind === 'surm' ? E.suitOf(card) === 'S' && E.rankOf(card) > r.top : r.lead === E.suitOf(card)))) {
+      if (this.renonces.some(r => r.seat === i && r.card !== card && (r.kind === 'surm' ? E.suitOf(card) === 'S' && E.rankOf(card) > r.top : r.kind === 'coupe' ? E.suitOf(card) === 'S' : r.lead === E.suitOf(card)))) {
         const bots = [0, 1, 2, 3].filter(j => j !== i && this.seats[j].bot && Math.random() < 0.6);
         if (bots.length && !this.botVerse) this.botVerse = { by: bots[0], target: i };
       }
@@ -283,7 +283,9 @@
       this.history.push({ type: 'renonce', cheater: target, pts });
       this.verse = { id, by: i, target, found: true, trick: r.trick, lead: r.lead, card: r.card, kind: r.kind || 'renonce', higher: r.higher || null, pts };
       stat({ type: 'renonce', cheater: this.seats[target] && this.seats[target].clientId, by: this.seats[i] && this.seats[i].clientId });
-      this.say(r.kind === 'surm'
+      this.say(r.kind === 'coupe'
+        ? 'Faute ! ' + this.nameOf(target) + ' n\'a pas piqué au pli ' + r.trick + ' alors qu\'il n\'avait plus de ' + E.SUIT_NAMES[r.lead] + ' et avait ' + E.cardName(r.higher) + '.'
+        : r.kind === 'surm'
         ? 'Faute ! ' + this.nameOf(target) + ' n\'a pas surmonté à pique au pli ' + r.trick + ' alors qu\'il avait ' + E.cardName(r.higher) + '.'
         : 'Renonce ! ' + this.nameOf(target) + ' a joué ' + E.cardName(r.card) + ' au pli ' + r.trick + ' alors qu\'il avait du ' + E.SUIT_NAMES[r.lead] + '.');
       this.botVerse = null;
@@ -403,7 +405,7 @@
               if (E.legalPlays(this.hands[j], this.trick).includes(c)) return this.schedule(() => { q.shift(); this.doPlay(j, c, true); }, DELAY.queue);
               const f = E.faultOf(this.hands[j], this.trick, c);
               this.queues[j] = [];
-              this.note(j, f && f.kind === 'surm' ? 'File annulée : il faut surmonter à pique.' : 'File annulée : il faut fournir à ' + E.SUIT_NAMES[E.suitOf(this.trick[0].card)] + '.');
+              this.note(j, f && f.kind === 'surm' ? 'File annulée : il faut surmonter à pique.' : f && f.kind === 'coupe' ? 'File annulée : il faut piquer.' : 'File annulée : il faut fournir à ' + E.SUIT_NAMES[E.suitOf(this.trick[0].card)] + '.');
             }
           }
           const move = () => this.doPlay(j, E.botPlay(this.hands[j], this.trick, this.finalBids[j], this.won[j], this.botCtx(j)));

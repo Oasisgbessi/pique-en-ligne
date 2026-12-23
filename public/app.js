@@ -146,10 +146,10 @@
   /* ---------- accueil ---------- */
   const RULES = `<section class="sect fade d3"><div class="eyebrow">Avant de t'asseoir</div><h2>Les règles de la maison</h2><div class="rgrid">
       <div class="box"><div class="lab">Format</div><h3>Chacun pour soi</h3><p>Quatre joueurs, pas d'équipe. Le pique est l'atout et peut sortir dès le premier pli.</p></div>
-      <div class="box"><div class="lab">Pique</div><h3>Surmonter à pique</h3><p>Dès qu'un pique est dans le pli (entame ou coupe), qui joue pique doit mettre plus fort que le plus fort posé s'il le peut. Sans la couleur demandée, tu n'es pas obligé de couper.</p></div>
+      <div class="box"><div class="lab">Pique</div><h3>Piquer et surmonter</h3><p>Sans la couleur demandée, tu dois piquer si tu as du pique. Dès qu'un pique est dans le pli (entame ou coupe), tu dois mettre plus fort que le plus fort posé si tu le peux.</p></div>
       <div class="box"><div class="lab">Annonces</div><h3>Annonce et surmontage</h3><p>On annonce au moins 2 plis. S'il reste 4 plis ou plus en l'air sur 13, tout le monde monte d'un pli, jusqu'à ce qu'il en reste moins de 4.</p></div>
       <div class="box"><div class="lab">Jeu bolé</div><h3>7 cartes ou aucun pique</h3><p>Tu peux déclarer bolé. Tes cartes s'affichent, et si personne ne verse contre toi, on redistribue.</p></div>
-      <div class="box"><div class="lab">Triche</div><h3>Verser contre un tricheur</h3><p>Faux bolé dénoncé : le tricheur prend -20 et la main reprend. Renonce (ne pas fournir alors qu'on a la couleur) et refus de surmonter à pique : si un joueur verse pendant la main, le tricheur perd 10 fois son annonce, les autres gagnent 10 fois la leur, et on redistribue. Personne ne verse : la triche passe. Verser à tort coûte -10 à celui qui verse.</p></div>
+      <div class="box"><div class="lab">Triche</div><h3>Verser contre un tricheur</h3><p>Faux bolé dénoncé : le tricheur prend -20 et la main reprend. Renonce (ne pas fournir alors qu'on a la couleur), refus de piquer et refus de surmonter à pique : si un joueur verse pendant la main, le tricheur perd 10 fois son annonce, les autres gagnent 10 fois la leur, et on redistribue. Personne ne verse : la triche passe. Verser à tort coûte -10 à celui qui verse.</p></div>
       <div class="box"><div class="lab">Barème · annonce de 2</div><div class="scale">
         ${[[1, -20], [2, 22], [3, 23], [4, 24], [5, -20]].map(([t, p]) => `<div><span>${t} pli${t > 1 ? 's' : ''}</span><i class="${p < 0 ? 'n' : ''}" style="width:${Math.abs(p) / 24 * 100}%"></i><b>${p > 0 ? '+' : ''}${p}</b></div>`).join('')}
       </div></div>
@@ -581,9 +581,9 @@
     if (s.phase === 'verseResult' && s.verse && s.verse.found) {
       const v = s.verse, tn = nm(v.target);
       const how = v.card[0] === 'S' ? 'a coupé à pique (' + E.cardName(v.card) + ')' : 'a joué ' + E.cardName(v.card);
-      const surm = v.kind === 'surm';
-      return `<div class="veil"><div class="modal"><div class="eyebrow">Arbitre · ${surm ? 'surmontage' : 'renonce'}</div><h2>${nm(v.by)} verse contre ${tn}</h2>
-        <p class="verdict bad">${surm ? `Faute ! ${tn} n'a pas surmonté à pique au pli ${v.trick} : il a mis ${E.cardName(v.card)} alors qu'il avait ${v.higher ? E.cardName(v.higher) : 'un pique plus fort'}.` : `Renonce ! ${tn} ${how} au pli ${v.trick} alors qu'il avait du ${E.SUIT_NAMES[v.lead]}.`}</p>
+      const surm = v.kind === 'surm' || v.kind === 'coupe', coupe = v.kind === 'coupe';
+      return `<div class="veil"><div class="modal"><div class="eyebrow">Arbitre · ${coupe ? 'coupe' : surm ? 'surmontage' : 'renonce'}</div><h2>${nm(v.by)} verse contre ${tn}</h2>
+        <p class="verdict bad">${coupe ? `Faute ! ${tn} n'a pas piqué au pli ${v.trick} : il a mis ${E.cardName(v.card)} alors qu'il n'avait plus de ${E.SUIT_NAMES[v.lead]} et avait ${v.higher ? E.cardName(v.higher) : 'du pique'}.` : surm ? `Faute ! ${tn} n'a pas surmonté à pique au pli ${v.trick} : il a mis ${E.cardName(v.card)} alors qu'il avait ${v.higher ? E.cardName(v.higher) : 'un pique plus fort'}.` : `Renonce ! ${tn} ${how} au pli ${v.trick} alors qu'il avait du ${E.SUIT_NAMES[v.lead]}.`}</p>
         <p>${tn} perd 10 fois son annonce, chacun des autres gagne 10 fois la sienne. On redistribue.</p>
         <div class="votes">${v.pts.map((p, j) => `<span class="${p < 0 ? 'd' : ''}">${nm(j)} ${p > 0 ? '+' : ''}${p}</span>`).join('')}</div>
         <div class="tbar" style="margin-top:12px"><i></i></div></div></div>`;

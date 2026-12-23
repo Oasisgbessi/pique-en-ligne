@@ -63,7 +63,7 @@
   /* On doit fournir la couleur demandée si on peut. Pique jouable dès le premier pli. */
   /* Fournir la couleur demandée si on peut. Surmontage à pique obligatoire : dès qu'un pique est déjà
      dans le pli (entame ou coupe), qui joue pique doit jouer plus fort que le plus fort posé s'il le peut.
-     Sans la couleur demandée, on n'est pas obligé de couper. */
+     Sans la couleur demandée, on doit piquer si on a du pique (et surmonter si possible). */
   const topSpade = trick => Math.max(0, ...trick.filter(t => suitOf(t.card) === 'S').map(t => rankOf(t.card)));
   function legalPlays(hand, trick) {
     if (!trick.length) return hand.slice();
@@ -76,8 +76,9 @@
       if (lead === 'S') return up.length ? up : f;
       return f;
     }
-    if (!top || !up.length) return hand.slice();
-    return hand.filter(c => suitOf(c) !== 'S').concat(up);
+    /* plus de la couleur : on doit piquer si on a du pique, et surmonter si on peut */
+    if (!spades.length) return hand.slice();
+    return up.length ? up : spades;
   }
   /* Faute d'une carte : null, ou { kind: 'renonce' | 'surm', ... } */
   function faultOf(hand, trick, card) {
@@ -85,6 +86,7 @@
     const lead = suitOf(trick[0].card);
     if (suitOf(card) !== lead && hand.some(c => suitOf(c) === lead)) return { kind: 'renonce', lead };
     const top = topSpade(trick);
+    if (suitOf(card) !== 'S') { const sp = hand.filter(c => suitOf(c) === 'S').sort((a, b) => rankOf(b) - rankOf(a)); return { kind: 'coupe', lead, top: 0, higher: sp[0] }; }
     const up = hand.filter(c => suitOf(c) === 'S' && rankOf(c) > top).sort((a, b) => rankOf(b) - rankOf(a));
     return { kind: 'surm', lead, top, higher: up[0] };
   }
@@ -301,10 +303,8 @@
       if ((c >> 4) === 0) { sp.push(c); if ((c & 15) > top) up.push(c); }
     }
     if (f.length) return L === 0 ? (up.length ? up : f) : f;
-    if (!top || !up.length) return hand;
-    const r = [];
-    for (const c of hand) if ((c >> 4) !== 0 || (c & 15) > top) r.push(c);
-    return r;
+    if (!sp.length) return hand;
+    return up.length ? up : sp;
   }
   function beats(c, best) { // c bat-il la carte best ?
     const s = c >> 4, b = best >> 4;
@@ -417,6 +417,7 @@
       for (let k = 1; k < ch.length; k++) {
         const p = ch[k], su = p.c >> 4, r = p.c & 15;
         if (su !== L) voids[p.s][L] = true;
+        if (su !== 0 && su !== L) capS[p.s] = 0; // sans la couleur et sans piquer : plus de pique
         if (L === 0 && su !== 0) capS[p.s] = 0;
         if (top && su === 0 && r < top) capS[p.s] = Math.min(capS[p.s], top);
         if (su === 0 && r > top) top = r;
