@@ -121,6 +121,7 @@
     flag: '<path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/>',
     mic: '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
     micoff: '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7M4 4l16 16"/>',
+    music: '<path d="M9 18V5.5l11-2.5v12.5"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="15.5" r="2.5"/>',
     phone: '<path d="M4 15.5c4.4-3.3 11.6-3.3 16 0l-1.6 2.6-3.3-1v-2.4a12 12 0 0 0-6.2 0v2.4l-3.3 1z"/>',
     sound: '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
     mute: '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>'
@@ -644,6 +645,7 @@
     return `<div class="tools">
       <button class="ic" id="t-chat" aria-label="Écrire un message" title="Écrire">${ic('chat')}</button>
       <button class="ic ${V.on ? 'on' : ''}" id="t-voice" aria-label="${V.on ? 'Quitter le vocal' : 'Rejoindre le vocal'}" title="${V.on ? 'Quitter le vocal' : 'Rejoindre le vocal'}">${ic(V.on ? 'phone' : 'mic')}</button>
+      ${V.on ? `<button class="ic ${M.el ? 'on' : ''}" id="t-music" aria-label="${M.el ? 'Arrêter la musique' : 'Lancer une musique pour la table'}" title="${M.el ? 'Arrêter la musique' : 'Musique pour la table'}">${ic('music')}</button>` : ''}
       ${V.on ? `<button class="ic ${V.muted ? 'off' : ''}" id="t-mute" aria-label="${V.muted ? 'Réactiver mon micro' : 'Couper mon micro'}" title="${V.muted ? 'Réactiver mon micro' : 'Couper mon micro'}"><span class="vme" data-vseat="me">${ic(V.muted ? 'micoff' : 'mic')}</span></button>` : ''}
       <button class="ic ${A.sfx ? '' : 'off'}" id="t-sound" aria-label="${A.sfx ? 'Couper les bruitages' : 'Remettre les bruitages'}" title="Bruitages">${ic(A.sfx ? 'sound' : 'mute')}</button>
     </div>`;
@@ -753,7 +755,45 @@
   function closePeers() {
     V.peers.forEach((p, seat) => dropPeer(seat));
   }
+  /* musique de la table : un fichier du téléphone, mélangé au micro et envoyé dans le vocal */
+  const M = { el: null, url: null, track: null, nodes: [] };
+  const musicIn = document.createElement('input');
+  musicIn.type = 'file'; musicIn.accept = 'audio/*'; musicIn.style.display = 'none';
+  document.body.appendChild(musicIn);
+  const sendTrack = tr => V.peers.forEach(p => { const sd = p.pc.getSenders().find(x => x.track && x.track.kind === 'audio'); if (sd) sd.replaceTrack(tr).catch(() => {}); });
+  function musicStop(quiet) {
+    if (!M.el) return;
+    M.el.pause(); M.nodes.forEach(n => { try { n.disconnect(); } catch (e) { /* rien */ } });
+    if (M.url) URL.revokeObjectURL(M.url);
+    if (V.stream) sendTrack(V.stream.getAudioTracks()[0]);
+    M.el = null; M.url = null; M.track = null; M.nodes = [];
+    if (!quiet) { tx.emit('chat', { text: '🎵 Musique arrêtée' }); render(); }
+  }
+  musicIn.addEventListener('change', () => {
+    const f = musicIn.files && musicIn.files[0]; musicIn.value = '';
+    if (!f || !V.on || !V.stream) return;
+    const ctx = audioCtx(); if (!ctx) return toast('Ce navigateur ne permet pas la musique.');
+    musicStop(true);
+    try { ctx.resume(); } catch (e) { /* rien */ }
+    const el = new Audio(); M.url = URL.createObjectURL(f); el.src = M.url; el.loop = true;
+    const dest = ctx.createMediaStreamDestination();
+    const mus = ctx.createMediaElementSource(el), gOut = ctx.createGain(), gMe = ctx.createGain(), mic = ctx.createMediaStreamSource(V.stream);
+    gOut.gain.value = 0.6; gMe.gain.value = 0.5;
+    mus.connect(gOut); gOut.connect(dest); mus.connect(gMe); gMe.connect(ctx.destination); mic.connect(dest);
+    M.el = el; M.nodes = [mus, gOut, gMe, mic]; M.track = dest.stream.getAudioTracks()[0];
+    el.play().then(() => {
+      sendTrack(M.track);
+      tx.emit('chat', { text: '🎵 Musique : ' + f.name.replace(/\.[^.]+$/, '').slice(0, 60) });
+      render();
+    }).catch(() => { musicStop(true); toast('Impossible de lire ce fichier.'); });
+  });
+  function musicToggle() {
+    if (!V.on) return toast('Rejoins d\'abord le vocal : la musique passe par l\'appel.');
+    if (M.el) return musicStop();
+    musicIn.click();
+  }
   function voiceLeave(silent) {
+    musicStop(true);
     tx.emit('voice-leave');
     closePeers();
     if (V.stream) V.stream.getTracks().forEach(t => t.stop());
@@ -793,7 +833,7 @@
     const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     const p = { pc, audio: null, q: [] };
     V.peers.set(seat, p);
-    if (V.stream) V.stream.getTracks().forEach(t => pc.addTrack(t, V.stream));
+    if (V.stream) V.stream.getTracks().forEach(t => pc.addTrack(M.track && t.kind === 'audio' ? M.track : t, V.stream));
     pc.onicecandidate = e => { if (e.candidate) tx.emit('voice-signal', { to: seat, data: { ice: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate } }); };
     pc.ontrack = e => {
       if (!p.audio) {
@@ -1035,6 +1075,7 @@
       case 't-chat': return openChat();
       case 't-voice': return V.on ? voiceLeave() : voiceJoin();
       case 't-mute': return voiceMute();
+      case 't-music': return musicToggle();
       case 'q-start': qmode = true; qsel = []; chosen = null; return renderTable();
       case 'q-cancel': qmode = false; qsel = []; return renderTable();
       case 'q-ok': act({ type: 'queue', cards: qsel }); toast(qsel.length ? qsel.length + ' carte' + (qsel.length > 1 ? 's' : '') + ' abattue' + (qsel.length > 1 ? 's' : '') + ' : elles partent une par une.' : 'Série arrêtée.'); qmode = false; qsel = []; return renderTable();
