@@ -369,3 +369,9 @@ button.unlock{min-height:38px;padding:0 12px;font-size:12px;flex:none}
 .feed{z-index:4;pointer-events:none}.feed>*{pointer-events:auto}
 .board .feed .msgl{background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;border-color:transparent;text-shadow:0 1px 2px #000,0 0 6px #000c}
 .trick{z-index:5}
+
+/* chronologie du pli en cours, au-dessus du chat */
+.tlog{position:absolute;left:12px;z-index:6;display:flex;gap:6px;pointer-events:none;font-size:13px;font-weight:700;color:#fff;text-shadow:0 1px 2px #000,0 0 6px #000c}
+.tlog span{display:inline-flex;align-items:center;gap:3px}
+.tlog b{font-size:10px;color:#e6e6e6;font-weight:800;margin-right:1px}
+.tlog i{font-style:normal}.tlog i.red{color:#ff4d5e}

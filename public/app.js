@@ -433,7 +433,12 @@
     const slot = document.getElementById('handslot');
     slot.replaceWith(handEl);
     const board = app.querySelector('.board');
-    if (board) board.appendChild(chatEl);
+    if (board) { board.appendChild(chatEl); board.appendChild(tlogEl); }
+    const tr = ['playing', 'trickEnd'].includes(s.phase) ? s.trick : [];
+    const SY = { S: '♠', H: '♥', C: '♣', D: '♦' };
+    tlogEl.innerHTML = tr.map((t, i) => { const su = t.card[0], r = +t.card.slice(1); return `<span><b>${i + 1}</b><i class="${su === 'H' || su === 'D' ? 'red' : ''}">${SY[su]}</i>${({ 11: "J", 12: "Q", 13: "K", 14: "A" })[r] || r}</span>`; }).join('');
+    tlogEl.style.display = tr.length ? '' : 'none';
+    placeTlog();
     markSpeaking();
     handEl.style.display = s.hand.length ? '' : 'none';
     syncHand();
@@ -647,8 +652,12 @@
   }
 
   /* chat écrit, façon live */
+  const tlogEl = document.createElement('div');
+  tlogEl.className = 'tlog';
+  function placeTlog() { tlogEl.style.bottom = (parseFloat(getComputedStyle(chatEl).bottom) || 30) + chatEl.offsetHeight + (chatEl.offsetHeight ? 6 : 0) + 'px'; }
   const chatEl = document.createElement('div');
   chatEl.className = 'feed'; chatEl.setAttribute('aria-live', 'polite');
+  if (window.ResizeObserver) new ResizeObserver(placeTlog).observe(chatEl);
   /* saisie : une simple barre, comme avant */
   const chatForm = document.createElement('form');
   chatForm.className = 'chatbar';
