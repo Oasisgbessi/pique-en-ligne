@@ -365,3 +365,9 @@ button.unlock{min-height:38px;padding:0 12px;font-size:12px;flex:none}
 /* toasts en haut pour ne jamais couvrir la main */
 #toast{bottom:auto!important;top:calc(env(safe-area-inset-top,0px) + 68px)!important}
 @media (max-width:420px){.opp .verse{padding:0 8px;min-height:30px;font-size:11px}.opp .vdeaf{width:22px;height:22px}}
+
+.tc .tcl{position:absolute;left:50%;bottom:-6px;transform:translate(-50%,100%);white-space:nowrap;font-size:11px;line-height:1.2;padding:2px 7px;border-radius:99px;background:#0d0d0de6;border:1px solid rgba(255,255,255,.14);color:#ddd;pointer-events:none}
+.tc .tcl b{color:#fff}
+.tc.lead .card{box-shadow:0 0 0 2px #e8e8e8,0 10px 22px rgba(0,0,0,.5)}
+.tc.lead .tcl{background:#f2f2f2;color:#111;border-color:#f2f2f2}.tc.lead .tcl b{color:#111}
+.tc.best .tcl{border-color:#e2b44f}

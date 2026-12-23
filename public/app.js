@@ -389,7 +389,9 @@
       mid = `<div class="center"><div class="surm"><div class="eyebrow">L'arbitre ajuste</div><b>Surmontage</b><span>${13 - sum} plis en l'air : tout le monde +${s.surmK}</span></div></div>`;
     } else if (['playing', 'trickEnd'].includes(s.phase)) {
       if (!s.trick.length) prevTrick = 0;
-      mid = `<div class="trick">${s.trick.map((t, i) => `<div class="tc at-${P[rel(t.seat)]} ${i >= prevTrick ? 'in' : ''} ${s.trickWinner === t.seat ? 'best' : ''}"><div class="card">${C.face(t.card)}</div></div>`).join('')}</div>`;
+      const lead0 = s.trick.length ? s.trick[0].card[0] : null;
+      const tag = (t, i) => i === 0 ? 'Entame' : t.card[0] === lead0 ? '' : t.card[0] === 'S' ? 'Coupe' : 'Défausse';
+      mid = `<div class="trick">${s.trick.map((t, i) => `<div class="tc at-${P[rel(t.seat)]} ${i >= prevTrick ? 'in' : ''} ${s.trickWinner === t.seat ? 'best' : ''} ${i === 0 ? 'lead' : ''}" style="z-index:${i + 1}"><div class="card">${C.face(t.card)}</div><span class="tcl"><b>${i + 1}</b> ${t.seat === me ? 'Toi' : nm(t.seat)}${tag(t, i) ? ' · ' + tag(t, i) : ''}</span></div>`).join('')}</div>`;
       prevTrick = s.trick.length;
     } else if (s.phase === 'gameOver') mid = `<div class="center"><div class="msg"><div class="eyebrow">Fin</div><h3>Partie terminée</h3></div></div>`;
 
