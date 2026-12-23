@@ -676,7 +676,6 @@
     sendTour(T) { for (const [conn, c] of this.conns) if (c.tour === T.code) this.io.send(conn, 'tour', T.view(c.clientId)); }
     members(t) { return [...this.conns].filter(([, c]) => c.tableId === t.id && t.seatOf(c.clientId) >= 0); }
     voiceOff(c, t) {
-      if (c) c.inVoice = false;
       if (!t || !c.clientId || !t.voice.has(c.clientId)) return;
       t.voice.delete(c.clientId);
       const seat = t.reservedSeat(c.clientId);
@@ -740,7 +739,6 @@
             this.io.send(m, 'voice-joined', { seat });
           }
           t.voice.add(c.clientId);
-          c.inVoice = true;
           this.io.send(conn, 'voice-peers', { seats: [...new Set(others)] });
           this.push(t);
           break;
@@ -815,7 +813,6 @@
       this.conns.delete(conn);
       if (!c || c.tableId == null) return;
       const still = [...this.conns.values()].some(x => x.clientId === c.clientId);
-      if (c.inVoice) { const tv = this.getT(c.tableId); if (tv) { this.voiceOff(c, tv); this.push(tv); } }
       if (!still) {
         const t = this.getT(c.tableId);
         if (!t) return;
