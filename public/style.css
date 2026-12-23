@@ -365,3 +365,7 @@ button.unlock{min-height:38px;padding:0 12px;font-size:12px;flex:none}
 /* toasts en haut pour ne jamais couvrir la main */
 #toast{bottom:auto!important;top:calc(env(safe-area-inset-top,0px) + 68px)!important}
 @media (max-width:420px){.opp .verse{padding:0 8px;min-height:30px;font-size:11px}.opp .vdeaf{width:22px;height:22px}}
+/* messages du chat sur la table : verre totalement transparent, cartes du pli au-dessus */
+.feed{z-index:4;pointer-events:none}.feed>*{pointer-events:auto}
+.board .feed .msgl{background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;border-color:transparent;text-shadow:0 1px 2px #000,0 0 6px #000c}
+.trick{z-index:5}
