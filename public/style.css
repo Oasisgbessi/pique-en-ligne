@@ -375,3 +375,5 @@ button.unlock{min-height:38px;padding:0 12px;font-size:12px;flex:none}
 .tlog span{display:inline-flex;align-items:center;gap:3px}
 .tlog b{font-size:10px;color:#e6e6e6;font-weight:800;margin-right:1px}
 .tlog i{font-style:normal}.tlog i.red{color:#ff4d5e}
+
+.veil.still,.veil.still .modal{animation:none}

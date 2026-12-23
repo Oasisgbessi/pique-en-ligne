@@ -17,6 +17,17 @@
   if (ONLINE) name = '';
   let lastNote = null, qmode = false, qsel = [];
   let lobby = [], st = null, tEnd = 0, tTotal = 1, bEnd = 0, prevTrick = 0;
+  let lastVeil = '', histOn = false;
+  /* bouton retour du téléphone : reste dans l'appli (ferme le panneau ouvert, sinon revient au salon) */
+  function syncHist() { if (st && !histOn) { try { history.pushState({ pq: 1 }, '', location.href); histOn = true; } catch (e) { /* rien */ } } }
+  addEventListener('popstate', () => {
+    if (!histOn) return; histOn = false;
+    if (!st) return;
+    if (sheet) { sheet = false; render(); return; }
+    if (chatPanel.classList.contains('on') || chatForm.classList.contains('on')) { closeChat(); syncHist(); return; }
+    const b = document.getElementById('back') || document.getElementById('quit');
+    if (b) b.click(); else syncHist();
+  });
   let sheet = false, backArmed = false, hello = false, iosHelp = false, installEvt = null;
   let selSuit = null, chosen = null, preloaded = false;
   const hm = /^#table-([1-9]|1[0-3])$/.exec(location.hash);
@@ -122,6 +133,7 @@
     mic: '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
     micoff: '<path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7M4 4l16 16"/>',
     music: '<path d="M9 18V5.5l11-2.5v12.5"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="15.5" r="2.5"/>',
+    next: '<path d="M6 6l8 6-8 6z"/><path d="M17 6v12"/>',
     phone: '<path d="M4 15.5c4.4-3.3 11.6-3.3 16 0l-1.6 2.6-3.3-1v-2.4a12 12 0 0 0-6.2 0v2.4l-3.3 1z"/>',
     sound: '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
     mute: '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>'
@@ -432,6 +444,11 @@
     </div>`;
     const slot = document.getElementById('handslot');
     slot.replaceWith(handEl);
+    const veil = app.querySelector('.veil');
+    const vk = veil ? (veil.querySelector('.eyebrow') || {}).textContent + '|' + (veil.querySelector('h2') || {}).textContent : '';
+    if (veil && vk === lastVeil) veil.classList.add('still');
+    lastVeil = vk;
+    syncHist();
     const board = app.querySelector('.board');
     if (board) { board.appendChild(chatEl); board.appendChild(tlogEl); }
     const tr = ['playing', 'trickEnd'].includes(s.phase) ? s.trick : [];
@@ -614,7 +631,7 @@
       const place = ['1er', '2e', '3e', '4e'];
       return `<div class="veil"><div class="modal"><div class="eyebrow">Fin de partie</div><h2>${nm(s.ranking[0])} gagne la partie</h2><p>Objectif : ${s.limit} points.</p>
         <div class="podium">${s.ranking.map((j, i) => `<div><b>${place[i]}</b><span>${nm(j)}${s.seats[j] && s.seats[j].bot ? ' · bot' : ''}</span><span class="pts">${s.scores[j]}</span></div>`).join('')}</div>
-        ${s.host === me ? '<div class="btns"><button class="main" id="again">Rejouer</button><button id="reset">Changer les réglages</button><button id="sheetbtn">Feuille de scores</button></div>' : `<p>${nm(s.host)} peut relancer une partie.</p>`}</div></div>`;
+        ${s.host === me ? '<div class="btns"><button class="main" id="again">Rejouer</button><button id="reset">Changer les réglages</button><button id="sheetbtn">Feuille de scores</button><button id="quit">Retour au salon</button></div>' : `<p>${nm(s.host)} peut relancer une partie.</p><div class="btns"><button class="main" id="quit">Retour au salon</button><button id="sheetbtn">Feuille de scores</button></div>`}</div></div>`;
     }
     return '';
   }
@@ -646,6 +663,7 @@
       <button class="ic" id="t-chat" aria-label="Écrire un message" title="Écrire">${ic('chat')}</button>
       <button class="ic ${V.on ? 'on' : ''}" id="t-voice" aria-label="${V.on ? 'Quitter le vocal' : 'Rejoindre le vocal'}" title="${V.on ? 'Quitter le vocal' : 'Rejoindre le vocal'}">${ic(V.on ? 'phone' : 'mic')}</button>
       ${V.on ? `<button class="ic ${M.el ? 'on' : ''}" id="t-music" aria-label="${M.el ? 'Arrêter la musique' : 'Lancer une musique pour la table'}" title="${M.el ? 'Arrêter la musique' : 'Musique pour la table'}">${ic('music')}</button>` : ''}
+      ${V.on && M.el && M.list.length > 1 ? `<button class="ic" id="t-next" aria-label="Morceau suivant" title="Morceau suivant">${ic('next')}</button>` : ''}
       ${V.on ? `<button class="ic ${V.muted ? 'off' : ''}" id="t-mute" aria-label="${V.muted ? 'Réactiver mon micro' : 'Couper mon micro'}" title="${V.muted ? 'Réactiver mon micro' : 'Couper mon micro'}"><span class="vme" data-vseat="me">${ic(V.muted ? 'micoff' : 'mic')}</span></button>` : ''}
       <button class="ic ${A.sfx ? '' : 'off'}" id="t-sound" aria-label="${A.sfx ? 'Couper les bruitages' : 'Remettre les bruitages'}" title="Bruitages">${ic(A.sfx ? 'sound' : 'mute')}</button>
     </div>`;
@@ -755,41 +773,71 @@
   function closePeers() {
     V.peers.forEach((p, seat) => dropPeer(seat));
   }
-  /* musique de la table : un fichier du téléphone, mélangé au micro et envoyé dans le vocal */
-  const M = { el: null, url: null, track: null, nodes: [] };
+  /* musique de la table : des fichiers du téléphone (plusieurs = liste), mélangés au micro et envoyés dans le vocal */
+  const M = { el: null, url: null, track: null, nodes: [], list: [], i: 0, pre: null, retry: null };
   const musicIn = document.createElement('input');
-  musicIn.type = 'file'; musicIn.accept = 'audio/*'; musicIn.style.display = 'none';
+  musicIn.type = 'file'; musicIn.accept = 'audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac'; musicIn.multiple = true; musicIn.style.display = 'none';
   document.body.appendChild(musicIn);
+  /* 0,1 s de silence : sert à débloquer la lecture pendant le toucher, avant l'ouverture du sélecteur */
+  const SILENCE = (() => { const n = 800, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, t) => [...t].forEach((c, k) => v.setUint8(o + k, c.charCodeAt(0)));
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+    return URL.createObjectURL(new Blob([b], { type: 'audio/wav' })); })();
   const sendTrack = tr => V.peers.forEach(p => { const sd = p.pc.getSenders().find(x => x.track && x.track.kind === 'audio'); if (sd) sd.replaceTrack(tr).catch(() => {}); });
+  const songName = f => f.name.replace(/\.[^.]+$/, '').slice(0, 60);
   function musicStop(quiet) {
+    if (M.retry) { removeEventListener('pointerdown', M.retry); M.retry = null; }
     if (!M.el) return;
-    M.el.pause(); M.nodes.forEach(n => { try { n.disconnect(); } catch (e) { /* rien */ } });
+    M.el.pause(); M.el.onended = null; M.nodes.forEach(n => { try { n.disconnect(); } catch (e) { /* rien */ } });
     if (M.url) URL.revokeObjectURL(M.url);
     if (V.stream) sendTrack(V.stream.getAudioTracks()[0]);
-    M.el = null; M.url = null; M.track = null; M.nodes = [];
+    M.el = null; M.url = null; M.track = null; M.nodes = []; M.list = [];
     if (!quiet) { tx.emit('chat', { text: '🎵 Musique arrêtée' }); render(); }
   }
-  musicIn.addEventListener('change', () => {
-    const f = musicIn.files && musicIn.files[0]; musicIn.value = '';
-    if (!f || !V.on || !V.stream) return;
+  function playSong() {
+    const f = M.list[M.i];
+    if (!f || !M.el) return;
+    if (M.url) URL.revokeObjectURL(M.url);
+    M.url = URL.createObjectURL(f); M.el.src = M.url; M.el.loop = M.list.length === 1;
+    const go = () => M.el.play().then(() => {
+      if (M.retry) { removeEventListener('pointerdown', M.retry); M.retry = null; }
+      sendTrack(M.track);
+      tx.emit('chat', { text: '🎵 ' + songName(f) + (M.list.length > 1 ? ' (' + (M.i + 1) + '/' + M.list.length + ')' : '') });
+      render();
+    });
+    go().catch(err => {
+      if (err && err.name === 'NotAllowedError') {
+        /* lecture bloquée : elle part au prochain toucher de l'écran */
+        toast('Touche l\'écran pour lancer la musique.');
+        M.retry = () => { const ctx = audioCtx(); if (ctx) ctx.resume(); go().catch(() => {}); };
+        addEventListener('pointerdown', M.retry, { once: true });
+      } else if (M.list.length > 1) { toast('« ' + songName(f) + ' » illisible, morceau suivant.'); musicNext(); }
+      else { musicStop(true); toast('Impossible de lire ce fichier.'); render(); }
+    });
+  }
+  function musicNext() { if (!M.el || !M.list.length) return; M.i = (M.i + 1) % M.list.length; playSong(); }
+  musicIn.addEventListener('change', async () => {
+    const files = [...(musicIn.files || [])]; musicIn.value = '';
+    if (!files.length || !V.on || !V.stream) return;
     const ctx = audioCtx(); if (!ctx) return toast('Ce navigateur ne permet pas la musique.');
+    const el = M.pre || new Audio(); M.pre = null;
     musicStop(true);
-    try { ctx.resume(); } catch (e) { /* rien */ }
-    const el = new Audio(); M.url = URL.createObjectURL(f); el.src = M.url; el.loop = true;
+    try { await ctx.resume(); } catch (e) { /* rien */ }
     const dest = ctx.createMediaStreamDestination();
     const mus = ctx.createMediaElementSource(el), gOut = ctx.createGain(), gMe = ctx.createGain(), mic = ctx.createMediaStreamSource(V.stream);
     gOut.gain.value = 0.6; gMe.gain.value = 0.5;
     mus.connect(gOut); gOut.connect(dest); mus.connect(gMe); gMe.connect(ctx.destination); mic.connect(dest);
     M.el = el; M.nodes = [mus, gOut, gMe, mic]; M.track = dest.stream.getAudioTracks()[0];
-    el.play().then(() => {
-      sendTrack(M.track);
-      tx.emit('chat', { text: '🎵 Musique : ' + f.name.replace(/\.[^.]+$/, '').slice(0, 60) });
-      render();
-    }).catch(() => { musicStop(true); toast('Impossible de lire ce fichier.'); });
+    M.list = files; M.i = 0;
+    el.onended = () => musicNext();
+    playSong();
   });
   function musicToggle() {
     if (!V.on) return toast('Rejoins d\'abord le vocal : la musique passe par l\'appel.');
     if (M.el) return musicStop();
+    /* pendant le toucher : réveille le son et débloque un lecteur, puis ouvre le choix des fichiers */
+    try { const ctx = audioCtx(); if (ctx) ctx.resume(); } catch (e) { /* rien */ }
+    if (!M.pre) { M.pre = new Audio(); M.pre.setAttribute('playsinline', ''); }
+    M.pre.src = SILENCE; M.pre.play().catch(() => {});
     musicIn.click();
   }
   function voiceLeave(silent) {
@@ -1076,6 +1124,7 @@
       case 't-voice': return V.on ? voiceLeave() : voiceJoin();
       case 't-mute': return voiceMute();
       case 't-music': return musicToggle();
+      case 't-next': return musicNext();
       case 'q-start': qmode = true; qsel = []; chosen = null; return renderTable();
       case 'q-cancel': qmode = false; qsel = []; return renderTable();
       case 'q-ok': act({ type: 'queue', cards: qsel }); toast(qsel.length ? qsel.length + ' carte' + (qsel.length > 1 ? 's' : '') + ' abattue' + (qsel.length > 1 ? 's' : '') + ' : elles partent une par une.' : 'Série arrêtée.'); qmode = false; qsel = []; return renderTable();
@@ -1086,6 +1135,7 @@
       case 'vno': return act({ type: 'vote', value: 'denonce' });
       case 'sheet': case 'sheetbtn': sheet = true; return render();
       case 'closesheet': sheet = false; return render();
+      case 'quit': backArmed = true; /* fallthrough */
       case 'back': {
         const playing = st && !['waiting', 'gameOver'].includes(st.phase);
         if (playing && !backArmed) { backArmed = true; render(); setTimeout(() => { backArmed = false; if (st) render(); }, 4000); return; }
