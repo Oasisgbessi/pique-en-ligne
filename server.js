@@ -13,6 +13,23 @@ function start(opts = {}) {
   app.use(express.static(path.join(__dirname, 'public')));
   app.use('/shared', express.static(path.join(__dirname, 'shared')));
   app.get('/sante', (req, res) => res.send('ok'));
+  /* serveurs ICE du vocal : STUN par défaut ; relais TURN si METERED_TURN_URL (lien d'identifiants Open Relay) ou ICE_SERVERS (JSON) est réglé sur Render */
+  let iceCache = null, iceAt = 0;
+  app.get('/ice.json', async (req, res) => {
+    const base = [{ urls: 'stun:stun.l.google.com:19302' }];
+    try {
+      if (process.env.ICE_SERVERS) return res.json(base.concat(JSON.parse(process.env.ICE_SERVERS)));
+      if (process.env.METERED_TURN_URL && typeof fetch === 'function') {
+        if (!iceCache || Date.now() - iceAt > 30 * 60 * 1000) {
+          const r = await fetch(process.env.METERED_TURN_URL);
+          const j = await r.json();
+          if (Array.isArray(j)) { iceCache = j; iceAt = Date.now(); }
+        }
+        if (iceCache) return res.json(base.concat(iceCache));
+      }
+    } catch (e) { console.log('ICE : relais indisponible', e.message); }
+    res.json(base);
+  });
 
   const server = http.createServer(app);
   const io = new Server(server, { pingInterval: 10000, pingTimeout: 20000 });

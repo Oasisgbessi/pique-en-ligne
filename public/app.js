@@ -764,6 +764,7 @@
     } catch (e) {
       return toast('Micro refusé. Autorise le micro pour ce site dans les réglages du navigateur, puis réessaie.');
     }
+    if (!V.ice) { try { const r = await fetch('ice.json'); V.ice = await r.json(); V.relay = V.ice.some(x => [].concat(x.urls).some(u => /^turns?:/.test(u))); } catch (e) { /* STUN seul */ } }
     V.on = true; V.muted = false;
     meter('me', V.stream);
     tx.emit('voice-join');
@@ -893,7 +894,7 @@
   }
   function mkPeer(seat, initiator) {
     dropPeer(seat);
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    const pc = new RTCPeerConnection({ iceServers: V.ice || [{ urls: 'stun:stun.l.google.com:19302' }] });
     const p = { pc, audio: null, q: [] };
     V.peers.set(seat, p);
     if (V.stream) V.stream.getTracks().forEach(t => pc.addTrack(M.track && t.kind === 'audio' ? M.track : t, V.stream));
@@ -906,10 +907,10 @@
       }
       p.audio.srcObject = e.streams[0];
       p.audio.muted = isDeaf(seat);
-      p.audio.play().catch(() => toast('Touche l\'écran pour entendre le vocal.'));
+      p.audio.play().catch(() => { toast('Touche l\'écran pour entendre le vocal.'); addEventListener('pointerdown', () => { if (p.audio) p.audio.play().catch(() => {}); }, { once: true }); });
       meter(seat, e.streams[0]);
     };
-    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') { dropPeer(seat); toast('Connexion vocale perdue avec un joueur.'); } };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') { dropPeer(seat); toast('Vocal impossible avec ' + (seatName(seat) || 'un joueur') + ' : son réseau bloque l\'appel direct.' + (V.relay ? '' : ' Il faut un relais.')); } };
     if (initiator) {
       pc.onnegotiationneeded = async () => {
         try { await pc.setLocalDescription(await pc.createOffer()); tx.emit('voice-signal', { to: seat, data: { sdp: pc.localDescription.toJSON ? pc.localDescription.toJSON() : pc.localDescription } }); }
