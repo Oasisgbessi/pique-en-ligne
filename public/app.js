@@ -798,19 +798,33 @@
     if (!f || !M.el) return;
     if (M.url) URL.revokeObjectURL(M.url);
     M.url = URL.createObjectURL(f); M.el.src = M.url; M.el.loop = M.list.length === 1;
+    const ctx = audioCtx();
+    const ask = () => {
+      if (M.retry) return;
+      toast('Touche l\'écran pour lancer la musique.');
+      M.retry = () => { M.retry = null; try { ctx.resume(); } catch (e) { /* rien */ } go().catch(() => {}); };
+      addEventListener('pointerdown', M.retry, { once: true });
+    };
+    /* après le sélecteur de fichiers, Android laisse souvent le son en pause : on vérifie que ça sort vraiment */
+    const check = () => setTimeout(() => {
+      if (!M.el || M.url !== url) return;
+      const buf = new Uint8Array(M.an.fftSize); M.an.getByteTimeDomainData(buf);
+      const loud = buf.some(v => Math.abs(v - 128) > 2);
+      if (ctx.state !== 'running' || (!loud && !M.el.paused && M.el.currentTime > 0.5)) ask();
+    }, 1500);
+    const url = M.url;
+    let told = false;
     const go = () => M.el.play().then(() => {
       if (M.retry) { removeEventListener('pointerdown', M.retry); M.retry = null; }
       sendTrack(M.track);
+      check();
+      if (told) return; told = true;
       tx.emit('chat', { text: '🎵 ' + songName(f) + (M.list.length > 1 ? ' (' + (M.i + 1) + '/' + M.list.length + ')' : '') });
       render();
     });
     go().catch(err => {
-      if (err && err.name === 'NotAllowedError') {
-        /* lecture bloquée : elle part au prochain toucher de l'écran */
-        toast('Touche l\'écran pour lancer la musique.');
-        M.retry = () => { const ctx = audioCtx(); if (ctx) ctx.resume(); go().catch(() => {}); };
-        addEventListener('pointerdown', M.retry, { once: true });
-      } else if (M.list.length > 1) { toast('« ' + songName(f) + ' » illisible, morceau suivant.'); musicNext(); }
+      if (err && err.name === 'NotAllowedError') ask();
+      else if (M.list.length > 1) { toast('« ' + songName(f) + ' » illisible, morceau suivant.'); musicNext(); }
       else { musicStop(true); toast('Impossible de lire ce fichier.'); render(); }
     });
   }
@@ -825,8 +839,9 @@
     const dest = ctx.createMediaStreamDestination();
     const mus = ctx.createMediaElementSource(el), gOut = ctx.createGain(), gMe = ctx.createGain(), mic = ctx.createMediaStreamSource(V.stream);
     gOut.gain.value = 0.6; gMe.gain.value = 0.5;
+    M.an = ctx.createAnalyser(); gOut.connect(M.an);
     mus.connect(gOut); gOut.connect(dest); mus.connect(gMe); gMe.connect(ctx.destination); mic.connect(dest);
-    M.el = el; M.nodes = [mus, gOut, gMe, mic]; M.track = dest.stream.getAudioTracks()[0];
+    M.el = el; M.nodes = [mus, gOut, gMe, mic, M.an]; M.track = dest.stream.getAudioTracks()[0];
     M.list = files; M.i = 0;
     el.onended = () => musicNext();
     playSong();
